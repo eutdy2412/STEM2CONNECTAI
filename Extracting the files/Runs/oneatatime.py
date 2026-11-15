@@ -40,16 +40,28 @@ grade_10_links = grade_10_soup.find_all("a")
 grade_10_physics_book_name = grade_10_soup.find_all("h2")[34-32].text.strip()
 #FILTERING THE NAME
 grade_10_physics_book_name = re.sub(r"\d+", "", grade_10_physics_book_name)
-print("grade 10 book filtered name:",grade_10_physics_book_name)
+
+#print("grade 10 book filtered name:",grade_10_physics_book_name)
 
 
 # #EXTRACTING THE LINK
 grade_10_physics_book_access_link = grade_10_links[35].get("href").strip()
-print("physics book link:", grade_10_physics_book_access_link)
+
+#print("physics book link:", grade_10_physics_book_access_link)
 
 #Making another soup for the link
 grade_10_physics_soup = bs(requests.get(grade_10_physics_book_access_link).text, "html.parser")
 
 #FINDING THE JSON FILE USING SCRIPT AND TYPE FILTER
-grade_10_physics_book_json_file = grade_10_physics_soup.find("script",  type="text/javascript")
-print(grade_10_physics_book_json_file)
+grade_10_physics_book_unfiltered_json_file = grade_10_physics_soup.find("script",  type="text/javascript")
+
+# print(grade_10_physics_book_unfiltered_json_file)
+
+#Filtering the JSON file
+grade_10_physics_book_json_files_list = re.split(r"[\[\]]", grade_10_physics_book_unfiltered_json_file.text)
+
+#print(grade_10_physics_book_json_file)
+
+grade_10_physics_book_page_download_links_list = grade_10_physics_book_json_files_list[1].split(",")
+print(grade_10_physics_book_page_download_links_list)
+
