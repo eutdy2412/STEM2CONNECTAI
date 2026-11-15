@@ -1,0 +1,221 @@
+# Mistakes Log: STEM2Connect AI tutor
+
+A record of the logic mistakes found while building this project, so I don't repeat them.
+Add new entries at the bottom of the right section, newest last.
+Each entry: **What I did → What happened → Why → Fix → Lesson**
+
+---
+
+## Code mistakes
+
+### 1. Same subject code for every book (2026-11-13, first run)
+- **What I did:** The download URL used the subject code `mt` for every book.
+- **What happened:** Only Мэдээллийн технологи 349 downloaded. The other books saved 0 pages.
+- **Why:** A wrong assumption. I checked the URL pattern on one book and assumed it worked for all of them. But `mt` was not a fixed part of the URL path. It was the code for one subject, Мэдээллийн технологи.
+- **Fix:** No longer needed. The links now come straight from the page's own list.
+- **Lesson:** Test a pattern on 2 or 3 different items before trusting it.
+
+### 2. Fixed index for a link (2026-11-13)
+- **What I did:** Used `blinks[30]` and assumed that position was always a book link.
+- **What happened:** It landed on a repeated layout element that sits at that position on every page.
+- **Why:** A position in a list says nothing about what the item is.
+- **Fix:** Pick the item by something that belongs to it (its text or its link), not by its position.
+- **Lesson:** Same family as #1: I trusted a pattern I had only seen once. My current script still uses `[29:31]`, which has the same weakness.
+
+### 3. `rangi` twice in the URL (2026-11-13)
+- **What I did:** `f"{namecheck}{grade}{grades}rangi/..."`
+- **What happened:** The URL became `10rangirangi`, and every request failed.
+- **Why:** `grades` already held `"rangi"`. I added it again without checking what the variable held.
+- **Fix:** Remove the extra `rangi`.
+- **Lesson:** Print the built value once before using it in a loop.
+
+### 4. Slices misread (2026-11-13)
+- **What I did:** Used `rows[:-1]` to skip the first row, and `rows[:1]` to skip the first row.
+- **What happened:** `[:-1]` skipped the last row. `[:1]` kept only the header row, which has no `<td>`, so I got `list index out of range`.
+- **Why:** I had the slice rules backwards. `[:-1]` is everything except the last, `[1:]` is everything except the first, `[:1]` is only the first.
+- **Fix:** `[1:-1]` to skip both ends.
+- **Lesson:** Test a slice on a short list and print the result.
+
+### 5. Not knowing what type a value is (2026-11-13, repeated 2026-11-14)
+- **What I did:**
+  - `.text()` called like a method
+  - `.get("src")` called on the list from `find_all`
+  - `image = i.get("src")`, then `image.text`
+  - `open((folder, f"{page}.jpg"), "wb")`
+- **What happened:** A crash each time.
+- **Why:**
+  - `.text` is a property. You read it, you don't call it.
+  - `find_all` returns a list. Only a single tag has `.get()`.
+  - `.get("src")` already returns a plain string, and strings have no `.text`.
+  - `(a, b)` is a tuple, two separate values, not one path.
+- **Fix:** Read `.text` without brackets. Loop over the list or use `find`. Use the string directly. Join path parts with `/`.
+- **Lesson:** Before using a value, know its type. I made the `.text` on a string mistake three times, the last time in my download draft on Nov 14.
+
+### 6. Looking for `<img>` tags on the book page (first made 2026-11-13, real cause found 2026-11-14)
+- **What I did:** `bsoup.find_all("img")` on `more.php?id=...`
+- **What happened:** No page images, only a logo or icons at best.
+- **Why:** The pages aren't `<img>` tags. Their list is text inside a `<script>`: `pages:[{"src":...}]`. My first explanation was that JavaScript adds the pages after loading and requests can't get them. That was wrong: the list is in the HTML that requests receives.
+- **Fix:** Search the raw text instead of the tags.
+- **Lesson:** Open View Page Source (Cmd+Option+U) and search for what you want (`.jpg`) before choosing how to extract it.
+
+### 7. `book_soup.json()` (2026-11-14)
+- **What happened:** `TypeError: 'NoneType' object is not callable`
+- **Why:** `.json()` belongs to the requests response, not to BeautifulSoup. In BeautifulSoup, `soup.json` means `soup.find("json")`. There's no `<json>` tag, so you get `None`, and then `()` tries to call `None`.
+- **Lesson:** "'NoneType' object is not callable" with BeautifulSoup usually means it treated your name as a tag search.
+
+### 8. `r.json()` on an HTML page (2026-11-14)
+- **What happened:** `JSONDecodeError: Expecting value: line 1 column 1 (char 0)`
+- **Why:** `r.json()` tries to read the WHOLE response as JSON. The response is HTML, so the first character is `<`.
+- **Fix:** Cut the JSON part out of the text, or use regex on the text.
+- **Lesson:** "char 0" means the very first character is already wrong. Check what the response starts with: `print(r.text[:50])`.
+
+### 9. Regex character set not closed (2026-11-14)
+- **What I did:** `re.split(r"[\[\]",script)`
+- **What happens:** `re.error: unterminated character set`
+- **Why:** `[` opens a set and needs a final `]` to close it. Correct version: `r"[\[\]]"`.
+- **Lesson:** Count the brackets: open the set, the escaped characters inside, close the set.
+
+### 10. Counting list items from 1 (2026-11-14)
+- **What I did:** Described the items as "1,1 / 1,2 / 2,1".
+- **Why it matters:** Python counts from 0. "List 2, item 1" is `[1][0]`.
+- **Lesson:** Always convert to 0-based numbers before writing an index.
+
+### 11. Weak filter for the right script (2026-11-14)
+- **What I did:** `if len(script) != 1:` after splitting on brackets.
+- **Problem:** It lets through ANY script that has a bracket, so it only worked on this page by luck. It also printed only `script[0]`, which is the text before the first bracket.
+- **Fix:** Check whether `"pages:"` is in the script text.
+- **Lesson:** Filter by what makes the thing unique, not by a side effect.
+
+### 12. `re.findall(r".jpg", scripts)` (2026-11-14)
+- **Problems:**
+  - The pattern only describes the end of the link, so the result is a list of `".jpg"`.
+  - A bare `.` means "any character", not a dot.
+  - `scripts` was a list, which gives `TypeError: expected string or bytes-like object`.
+- **Fix:** `r'https[^"]+\.jpg'` on ONE string.
+- **Lesson:** `findall` returns exactly what the pattern matches, so describe the whole thing (start, middle, end). It only takes a string.
+
+### 13. Opening a folder as a file (2026-11-14, pathlib practice)
+- **What I did:** `p = pl(__file__).parent.parent`, then `open(p, "rb+")`
+- **Problems:**
+  - `p` is a folder, which gives `IsADirectoryError`.
+  - `"rb+"` also allows writing, which is risky on real results.
+  - Printing a whole JPG's bytes is unreadable.
+  - Minor: the alias `pl` instead of `Path` makes the code harder for others to read.
+- **Fix:** Add a file name to the path with `/`, or loop over `glob`. Use `"rb"`. Print `len()` or a slice.
+- **Lesson:** Check `is_file()` before `open()`. Use the weakest mode that does the job.
+
+---
+
+## Review of my download draft (2026-11-14)
+
+The first draft of the download and save loop was reviewed and rated 4/10. The scraping half worked. The download half would have stopped at the first image and never saved a file. Entries 14 to 23 come from that review.
+
+### 14. `enumerate` names in the wrong order
+- **What I did:** `for image_link, pos in enumerate(image_links)`
+- **What would happen:** `image_link` holds 0, 1, 2 and `pos` holds the link, so the request gets a number.
+- **Why:** `enumerate` gives the number first, then the item.
+- **Status:** Not fixed yet.
+- **Lesson:** Print what a loop gives me on its first round.
+
+### 15. `raise_for_status()` used as the status code
+- **What I did:** `status = r.raise_for_status()`, then `if status == 200`.
+- **What would happen:** `status` is always `None`, so every good download goes to the error branch.
+- **Why:** `raise_for_status()` is a check. It returns nothing, or it stops the program. The number is in `r.status_code`. I mixed the two ways of checking.
+- **Status:** Not fixed yet.
+- **Lesson:** Use one way or the other: the check with error handling, or the number with `if`.
+
+### 16. Treating a JPG link like a web page
+- **What I did:** Passed each page link to a function that downloads it, parses it as HTML and looks for an `<img>` tag to get the "clean" link.
+- **What would happen:** There is no HTML and no `<img>`, so the search gives `None`.
+- **Why:** The link already points at the JPG. The server sends only image bytes. See #30 and #31.
+- **Status:** Not fixed yet. The function is not needed at all.
+- **Lesson:** Know what a link returns before writing code around it.
+
+### 17. `mkdir` on the file's own path
+- **What I did:** Called `mkdir` on the path of the JPG itself.
+- **What would happen:** A folder gets the JPG's name, and then opening it as a file fails. The parent folders are never created.
+- **Why:** The thing to create is the folder the file goes into, not the file's path.
+- **Status:** Not fixed yet.
+- **Lesson:** A path has two parts: the folder (create it) and the file (write it).
+
+### 18. `write()` used like `print`
+- **What I did:** Gave `write()` many values separated by commas, in a file opened in binary mode.
+- **What would happen:** A crash. `write()` takes one value, and a binary file can't take text.
+- **Why:** I assumed `write()` behaves like `print`.
+- **Status:** Not fixed yet.
+- **Lesson:** Build one string first, then write it. Open a text log in text mode.
+
+### 19. The same long path typed three times
+- **What I did:** Typed the full folder path separately for the log, the file and the `mkdir`.
+- **What happened:** The copies went out of step. The placeholders were never filled in, and one copy used a variable name that doesn't exist.
+- **Why:** Three copies means three places to make a mistake.
+- **Status:** Not fixed yet.
+- **Lesson:** Build a base path once and join the parts onto it.
+
+### 20. Reusing a name for a different thing
+- **What I did:** Inside the loop over `book_links`, I stored one book's link in `book_links`.
+- **What happened:** It worked by luck, but the name now means two things.
+- **Status:** Not fixed yet.
+- **Lesson:** One name, one meaning.
+
+### 21. Comparing before cleaning
+- **What I did:** Compared the subject text with `"Биологи"` before removing the spaces around it.
+- **What could happen:** With a space at the end, the comparison fails and the wrong branch runs.
+- **Status:** Not fixed yet.
+- **Lesson:** Clean a value first, then compare it.
+
+### 22. Only the happy path
+- **What I did:** Wrote the download with no timeout on most requests, no handling of network errors, no "skip if the file exists" check and no wait between requests.
+- **What would happen:** One bad page stops the whole run, and every re-run downloads everything again.
+- **Why:** My plan only covered how to get it done, not what happens when a step fails.
+- **Status:** Not fixed yet. I will add these after the download works on one book.
+- **Lesson:** Anything that touches the network, the website or the disk can fail. For each one, decide: skip, retry or stop.
+
+### 23. Writing about 30 lines before running any of them
+- **What happened:** Nine bugs piled up in one block, and most of them were ones Python would have shown me right away.
+- **Why:** I wrote the whole download part in one go.
+- **Lesson:** Never write more than I can test. One item first, then a loop, then the failsafes.
+
+---
+
+## Misunderstandings (ideas, not code)
+
+24. **`find("page")` to get `pages:[...]`:** `find()` looks for tag names. There's no `<page>` tag; the data is text inside `<script>`.
+25. **Calling the `{...}` items "lists":** In JSON, `{}` is an object, which becomes a Python dictionary. Before `json.loads()`, they're all just one string.
+26. **`__file__` is the same as `Path.cwd()`:** No. `__file__` is where the script is, and `cwd()` is the Terminal's folder. They're only the same when you run the script from its own folder.
+27. **"`joinpath` made the file":** A `Path` is only an address. `exists()` checks the real disk. Creating something needs `mkdir`, `touch` or a write.
+28. **"I exported the JSON as a file":** It was always a string inside the HTML. JSON is just text until `json.loads()`.
+29. **"BeautifulSoup can make folders" (2026-11-13):** It only reads HTML. Folders and files are made with `pathlib`.
+30. **"Opening the link cleans the `\/`" (2026-11-14):** My browser turns `\` into `/` by itself. `requests` does not, so my code has to clean the link.
+31. **"The `<img>` tag I see in Inspect comes from the server" (2026-11-14):** The browser builds that small page around any image it opens. The server only sends the JPG bytes.
+32. **"The chat model gets the embeddings" (2026-11-14):** Embeddings are only used by my code to find the closest pages. The chat model gets plain text: the question and those pages.
+33. **"Servers use JavaScript to block requests" (2026-11-14):** The page list sits in a `<script>` as data for the site's book viewer. It is not a security measure.
+34. **"The tutor needs a fine-tuned model" (2026-11-14):** Fine-tuning means retraining a model. My project finds the matching textbook pages and puts them in the prompt.
+
+---
+
+## Pitfalls caught before they happened
+
+35. **Splitting on `[` and `]` removes the brackets,** so `json.loads()` would fail with "Extra data" unless you add them back.
+36. **A group `( )` between `https` and `.jpg`** would make `findall` return the link without `https` and `.jpg`.
+37. **Splitting ALL of `r.text` on brackets** would put the list at an unpredictable index, because the page's other JavaScript has brackets too.
+38. **Deleting unwanted pages by hand (2026-11-14):** The "skip if the file exists" check would download them again. Keep the files and record each book's first and last real page.
+39. **A full computer path in the ignore file (2026-11-15):** Its lines are counted from the repo's top folder, not from `/Users/...`.
+40. **Pushing the venv folders and the book pages (2026-11-15):** Git keeps history, so anything pushed once stays findable. The ignore file has to exist before the first add.
+
+---
+
+## Environment (not code)
+
+41. **`NotOpenSSLWarning`:** `python3` runs Apple's Python 3.9 (built with LibreSSL) even when conda `(base)` is active. It's harmless. Fix it later by using a newer Python.
+
+---
+
+## Patterns to watch
+
+- **Check the type** before using a value: string, list, tag, dictionary or bytes? (#5, #7, #12, #13, #15, #25)
+- **Look at the real data first:** View Page Source, `print(x[:50])`, `type(x)`. Print a built value before using it. (#3, #6, #8, #11, #14, #19)
+- **Test a pattern on more than one item.** (#1, #2)
+- **Count from 0, and test slices on a short list.** (#4, #10)
+- **Know who does the work:** the browser, the server or my code. (#6, #16, #30, #31, #33)
+- **Small pieces, run often, then add failsafes.** (#22, #23)
