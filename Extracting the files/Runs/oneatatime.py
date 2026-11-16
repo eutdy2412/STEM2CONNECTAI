@@ -59,9 +59,24 @@ grade_10_physics_book_unfiltered_json_file = grade_10_physics_soup.find("script"
 
 #Filtering the JSON file
 grade_10_physics_book_json_files_list = re.split(r"[\[\]]", grade_10_physics_book_unfiltered_json_file.text)
+# print(grade_10_physics_book_json_files_list[1])
 
-#print(grade_10_physics_book_json_file)
 
-grade_10_physics_book_page_download_links_list = grade_10_physics_book_json_files_list[1].split(",")
-print(grade_10_physics_book_page_download_links_list)
+#GETTING ALL OF THE JPGs AS STRINGS IN A LIST
+grade_10_physics_book_page_download_links_unfiltered_list = grade_10_physics_book_json_files_list[1]
+grade_10_physics_book_page_download_links_list = grade_10_physics_book_page_download_links_unfiltered_list.split(",")
+single_page_link = grade_10_physics_book_page_download_links_list[0][8:-2]
 
+#CLEANING THE SINGLE LINK
+cleaned_single_page_link = single_page_link.replace("\\/", "/")
+# print(cleaned_single_page_link)
+
+#DOWNLAODING A SINGLE IMAGE
+r = requests.get(cleaned_single_page_link, timeout = 15)
+if r.status_code != 200:
+    print("ERROR THE SERVER SENT US NOTHING")
+else:
+    the_actual_jpg = r.content
+    file_container = Path("/Users/Robot/Desktop/Hackathons/STEM2CONNECTAI/books/10rangi/Физик/000.jpg")
+    with open(file_container, "+wb") as f:
+        f.write(r.content)
