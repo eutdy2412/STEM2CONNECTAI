@@ -14,38 +14,53 @@ soup = bs(requests.get(url).text,"html.parser")
 links = soup.find_all("a")
 
 # * Grade 10 is at index 29
-# // print(links[29].get("href"))
+# print(links[29].get("href"))
 
 # ? Fetching links from the selected grade pages
 
 grade_soup = bs(requests.get(links[29].get("href").strip()).text,"html.parser")
-grade_links = grade_soup.find_all("a")
+grade_list_items = grade_soup.find_all("li")
+
+possible_book_links = []
+for grade_list_item in grade_list_items:
+    combo = []
+    grade_a = (grade_list_item.find("a"))
+    grade_heading = (grade_list_item.find("h2"))
+    
+    if grade_heading == None or grade_heading == "" or not grade_heading:
+        continue
+
+    # ? Structure --> combo = [grade_a,  grade_a_index,  grade_heading, grade_heading_index]
+    combo.append(grade_a)
+    combo.append(grade_heading)
+
+    possible_book_links.append(combo)
+# //print(possible_book_links[0][1])
+# //print(type(possible_book_links[0][1]))
 grade = 10
 
 # * Last 2 links and the first 32 lines are not needed
 
-# * Using physcis as a test sample index = 35, name = Физик 10 id = 258
+# * Using physics as a test sample index = 35, name = Физик 10 id = 258
 # ? Fetching the book name
 
-for _ in grade_soup.find_all("h2"):
-    full_book_name = _.text.strip()
-    
+for _ in possible_book_links:
+    full_book_name = _[1].text
     # ? Cleaning the book name
 
     grade_book_name = re.sub(r"\d+", "", full_book_name).strip()
-    print(grade_book_name)
+    # //print(type(grade_book_name))
 
     # ? Ignoring unneccessary subjects the books
-    
-    if grade_book_name not in science_subjects or grade_book_name not in social_subjects:
+
+    if grade_book_name not in science_subjects and grade_book_name not in social_subjects:
         continue
-    
+    print(grade_book_name)
     # // print("grade 10 book filtered name:",grade_book_name)
 
 
     # ? Fetching the book link
-    grade_book_index = grade_soup.find_all("h2").index(_)+33
-    grade_book_access_link = grade_links[grade_book_index].get("href").strip()
+    grade_book_access_link = _[0].get("href").strip()
 
     # // print("physics book link:", grade_book_access_link)
 
@@ -79,18 +94,16 @@ for _ in grade_soup.find_all("h2"):
         # ? Filteting page links
         cleaned_single_page_link = single_page_link.replace("\\/", "/")
         # // print(cleaned_single_page_link)
-        print(single_page_link)
         
         # ? Fetching jpg from filtered link
 
         r = requests.get(cleaned_single_page_link, timeout = 15)
         
-        # ? Status check
+        #? Status check
         
         if r.status_code != 200:
             print("ERROR THE SERVER SENT US NOTHING")
         else:
-
             # ? Copying the jpg to file location
             the_actual_jpg = r.content
             file_container = Path(f"/Users/Robot/Desktop/Hackathons/STEM2CONNECTAI/books/{grade}rangi/{grade_book_name}")
@@ -99,3 +112,5 @@ for _ in grade_soup.find_all("h2"):
             if file_location.exists() == False:
                 with open(file_location, "+wb") as f:
                     f.write(r.content)
+                    print("Successfully downlaoded", cleaned_single_page_link)
+            
