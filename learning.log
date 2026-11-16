@@ -1,0 +1,26 @@
+LEARNING LOG
+
+Libraries I have learned:
+- Pathlib on 15th of Nov
+- Requests on 14th of Nov
+- Beautiful soup on 14th of Nov
+
+Libraries I used to know but forgot most functions due to infrequent usage:
+- Git and github commands
+
+Coding extensions I have recently found and thought were useful:
+
+FOR PRODUCTIVITY AND EFFICIENCY:
+- Error Lens --> Helps me identify syntax errors, and obvious errors such as a list being treated as a str
+- Better Comments --> Really helped me stay organized and not get any brain fog
+
+FOR MENTAL HEALTH:
+- Indent rainbow --> Colors the indents a diff color so layers are easier to see
+- Prettier --> Makes syntax and structure better and easier to organize
+- VScodepets --> A little pet window for the sake of a little fun among all the chaos and brain fog
+
+THINGS I DIDNT KNOW EVEN EXISTED:
+- There are specific models called embedding models and their whole purpose is to embed data to make similar topics stay close to one another making them easier to find
+- The VS code's Copilot is sometimes better to use than Claude in terms of usage per day as Claude's token run out really quickly
+- I also didnt know that git can be THIS USEFUL
+
