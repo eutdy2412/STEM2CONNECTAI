@@ -12,14 +12,7 @@ science_subjects = ["Мэдээллийн технологи", "Биологи",
 social_subjects = ["Нийгэм судлал", "Монголын түүх", "Газар зүй", "Газарзүй"]
 grades = ["10", "11"]
 
-# * One-grade test: Grade 10, selected subjects
-grade = "10"
-
-# ? Checking that the selected grade is in the requested grades
-if grade not in grades:
-    raise ValueError(f"{grade} is not in the selected grades")
-
-# ? Asking Medle for this grade's book names and IDs
+# ? Asking Medle for book names and IDs for one grade
 # ? The variables below fill the $placeholders in this request
 textbooks_query = """
 query GetTextBooks($cmsClassCode: String!, $academicLevel: String!) {
@@ -30,49 +23,6 @@ query GetTextBooks($cmsClassCode: String!, $academicLevel: String!) {
   }
 }
 """
-
-textbooks_payload = {
-    "operationName": "GetTextBooks",
-    "query": textbooks_query,
-    "variables": {
-        "cmsClassCode": "2",
-        "academicLevel": grade,
-    },
-}
-textbooks_response = requests.post(api_url, json=textbooks_payload, timeout=15)
-textbooks_response.raise_for_status()
-textbooks_data = textbooks_response.json()
-
-if textbooks_data.get("errors"):
-    raise RuntimeError(f"Medle returned errors: {textbooks_data['errors']}")
-
-textbooks = textbooks_data.get("data", {}).get("textBooks", [])
-selected_subjects = []
-selected_books = []
-
-# ? Keeping the subject filter so unrelated book titles are not downloaded
-for textbook in textbooks:
-    full_book_name = textbook["textbookName"].strip()
-    subject = full_book_name.removesuffix(f" {grade}").strip()
-
-    if subject == "Газар зүй":
-        subject = "Газарзүй"
-
-    if subject not in science_subjects and subject not in social_subjects:
-        continue
-
-    selected_subjects.append(subject)
-    selected_books.append(
-        {
-            "subject": subject,
-            "book_id": str(textbook["textbookId"]),
-        }
-    )
-
-if not selected_books:
-    raise ValueError(f"No selected books were found for grade {grade}")
-
-print("Selected subjects:", selected_subjects)
 
 contents_query = """
 query GetTextbookContentsList($cmsTextbookId: String!) {
@@ -100,6 +50,52 @@ query GetTextbookPageContentsList($contextTextbookContentId: String!) {
 """
 
 book_summaries = []
+
+
+def find_grade_books(grade):
+    # ? Checking that the selected grade is in the requested grades
+    if grade not in grades:
+        raise ValueError(f"{grade} is not in the selected grades")
+
+    textbooks_payload = {
+        "operationName": "GetTextBooks",
+        "query": textbooks_query,
+        "variables": {
+            "cmsClassCode": "2",
+            "academicLevel": grade,
+        },
+    }
+    textbooks_response = requests.post(api_url, json=textbooks_payload, timeout=15)
+    textbooks_response.raise_for_status()
+    textbooks_data = textbooks_response.json()
+
+    if textbooks_data.get("errors"):
+        raise RuntimeError(f"Medle returned errors: {textbooks_data['errors']}")
+
+    textbooks = textbooks_data.get("data", {}).get("textBooks", [])
+    selected_subjects = []
+    selected_books = []
+
+    # ? Keeping the subject filter so unrelated book titles are not downloaded
+    for textbook in textbooks:
+        full_book_name = textbook["textbookName"].strip()
+        subject = full_book_name.removesuffix(f" {grade}").strip()
+
+        if subject == "Газар зүй":
+            subject = "Газарзүй"
+
+        if subject not in science_subjects and subject not in social_subjects:
+            continue
+
+        selected_subjects.append(subject)
+        selected_books.append(
+            {
+                "subject": subject,
+                "book_id": str(textbook["textbookId"]),
+            }
+        )
+
+    return selected_subjects, selected_books
 
 
 def download_book(grade, subject, book_id):
@@ -231,18 +227,21 @@ def download_book(grade, subject, book_id):
             if not image_source:
                 continue
 
-            # ? A few Medle links have an extra path before the real image URL
-            if image_source.startswith("/econtenthttps://"):
-                image_source = image_source.removeprefix("/econtent")
+            # ? A few Medle links have extra text before the real image URL
+            for url_start in ["https://", "http://"]:
+                if url_start in image_source and not image_source.startswith(url_start):
+                    image_source = image_source[image_source.find(url_start):]
+                    break
 
             image_url = urljoin(
                 f"{url}mobiletextbook/readContent/{grade}/{book_id}",
                 image_source,
             )
-            if urlparse(image_url).scheme not in ["http", "https"] or not urlparse(image_url).netloc:
+            parsed_image_url = urlparse(image_url)
+            if parsed_image_url.scheme not in ["http", "https"] or not parsed_image_url.netloc:
                 raise ValueError(f"Invalid image link: {image_source}")
 
-            image_extension = Path(urlparse(image_url).path).suffix.lower()
+            image_extension = Path(parsed_image_url.path).suffix.lower()
             if image_extension not in [".png", ".jpg", ".jpeg"]:
                 raise ValueError(f"Unsupported image type: {image_extension}")
 
@@ -323,9 +322,18 @@ def download_book(grade, subject, book_id):
     }
 
 
-for book in selected_books:
-    book_summaries.append(
-        download_book(grade, book["subject"], book["book_id"])
-    )
+for grade in grades:
+    selected_subjects, selected_books = find_grade_books(grade)
+    if not selected_books:
+        raise ValueError(f"No selected books were found for grade {grade}")
 
-print("Finished grade", grade, "for", len(book_summaries), "selected books")
+    print("Selected subjects for grade", grade, ":", selected_subjects)
+
+    for book in selected_books:
+        book_summaries.append(
+            download_book(grade, book["subject"], book["book_id"])
+        )
+
+    print("Finished grade", grade, "for", len(selected_books), "selected books")
+
+print("Finished both grades for", len(book_summaries), "selected books")
