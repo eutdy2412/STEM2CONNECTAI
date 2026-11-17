@@ -1,5 +1,4 @@
 from bs4 import BeautifulSoup as bs
-import time
 from pathlib import Path
 import re
 import requests
