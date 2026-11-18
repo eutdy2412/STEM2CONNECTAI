@@ -8,7 +8,7 @@ import requests
 
 url = "https://medle.mn/"
 api_url = "https://www.medle.mn/api/graphql"
-science_subjects = ["Мэдээллийн технологи", "Биологи", "Хими", "Физик"]
+science_subjects = ["Биологи", "Хими", "Физик"]
 social_subjects = ["Нийгэм судлал", "Монголын түүх", "Газар зүй", "Газарзүй"]
 grades = ["10", "11"]
 
