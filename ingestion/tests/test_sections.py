@@ -15,25 +15,50 @@ class TestSaTMongolianSplitter(unittest.TestCase):
 
         cls.sat = SaT("sat-3l-sm")
         cls.project_folder = Path(__file__).resolve().parents[2]
-
-    def test_one_real_page_json_is_split_without_losing_text(self):
-        page_path = (
-            self.project_folder
-            / "books"
-            / "10rangi"
-            / "Физик"
-            / "page_002.json"
+        cls.physics_folder = (
+            cls.project_folder / "books" / "10rangi" / "Физик"
         )
 
+    def read_page_text(self, page_path):
         with page_path.open("r", encoding="utf-8") as page_file:
             page = json.load(page_file)
+        return page["text"]
 
-        text = page["text"]
+    def test_one_real_page_json_is_split_without_losing_text(self):
+        page_path = self.physics_folder / "page_002.json"
+        text = self.read_page_text(page_path)
         sentences = self.sat.split(text)
 
         self.assertGreaterEqual(len(sentences), 2)
         self.assertEqual("".join(sentences), text)
         self.assertTrue(all(isinstance(sentence, str) for sentence in sentences))
+
+    def test_two_real_physics_pages_preserve_text(self):
+        page_names = ["page_002.json", "page_011.json"]
+
+        for page_name in page_names:
+            page_path = self.physics_folder / page_name
+            text = self.read_page_text(page_path)
+            sentences = self.sat.split(text)
+
+            self.assertGreaterEqual(len(sentences), 1)
+            self.assertEqual("".join(sentences), text)
+
+    def test_small_physics_folder_preserves_text(self):
+        page_paths = sorted(self.physics_folder.glob("page_*.json"))[:10]
+        checked_page_count = 0
+
+        for page_path in page_paths:
+            text = self.read_page_text(page_path)
+            if text == "":
+                continue
+
+            sentences = self.sat.split(text)
+            checked_page_count += 1
+
+            self.assertEqual("".join(sentences), text)
+
+        self.assertGreaterEqual(checked_page_count, 1)
 
     def test_mongolian_text_is_split_into_sentences(self):
         text = (
