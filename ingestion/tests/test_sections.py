@@ -60,6 +60,36 @@ class TestSaTMongolianSplitter(unittest.TestCase):
 
         self.assertGreaterEqual(checked_page_count, 1)
 
+    def test_complete_physics_subject_preserves_text(self):
+        page_paths = sorted(self.physics_folder.glob("page_*.json"))
+        checked_page_count = 0
+        empty_page_count = 0
+        failed_pages = []
+
+        for page_path in page_paths:
+            text = self.read_page_text(page_path)
+            if text == "":
+                empty_page_count += 1
+                continue
+
+            sentences = self.sat.split(text)
+            checked_page_count += 1
+
+            if "".join(sentences) != text:
+                failed_pages.append(page_path.name)
+
+        self.assertEqual(failed_pages, [])
+        self.assertGreater(checked_page_count, 0)
+        print(
+            "Physics check:",
+            checked_page_count,
+            "text pages;",
+            empty_page_count,
+            "empty pages;",
+            len(page_paths),
+            "total.",
+        )
+
     def test_mongolian_text_is_split_into_sentences(self):
         text = (
             "Монгол Улс нь дотооддоо олон үндэстэнтэй. "
