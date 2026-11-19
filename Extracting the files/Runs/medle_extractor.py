@@ -98,7 +98,15 @@ def find_grade_books(grade):
     return selected_subjects, selected_books
 
 
-def download_book(grade, subject, book_id):
+def is_valid_image(image_extension, image_bytes):
+    if image_extension == ".png":
+        return image_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    if image_extension in [".jpg", ".jpeg"]:
+        return image_bytes.startswith(b"\xff\xd8")
+    return False
+
+
+def download_book(grade, subject, book_id, target_page_numbers=None):
     print("Starting", subject, grade, "book", book_id)
 
     # ? Fetching the book's contents so every topic and page can be found
@@ -189,18 +197,35 @@ def download_book(grade, subject, book_id):
 
         time.sleep(0.1)
 
-    if not page_parts:
+    if not page_parts and target_page_numbers is None:
         raise ValueError(f"No pages were found for book {book_id}")
 
     project_root = Path(__file__).resolve().parents[2]
-    book_folder = project_root / "books" / f"{grade}rangi" / subject
+    book_folder = (
+        project_root
+        / "books timeline"
+        / "Extracted raw files"
+        / f"{grade}rangi"
+        / subject
+    )
     book_folder.mkdir(parents=True, exist_ok=True)
+
+    if target_page_numbers is None:
+        page_numbers_to_process = sorted(page_parts)
+        not_found_page_numbers = []
+    else:
+        target_page_numbers = set(target_page_numbers)
+        page_numbers_to_process = sorted(target_page_numbers.intersection(page_parts))
+        not_found_page_numbers = sorted(target_page_numbers.difference(page_parts))
+        for page_index in not_found_page_numbers:
+            print("Medle did not return page", page_index, "for", subject, grade)
 
     saved_page_numbers = set()
     image_count = 0
+    image_error_count = 0
 
     # ? Build one page record at a time, combining content when a page belongs to two topics
-    for page_index in sorted(page_parts):
+    for page_index in page_numbers_to_process:
         page_number = f"{page_index:03d}"
         page_content_parts = sorted(
             page_parts[page_index],
@@ -221,53 +246,98 @@ def download_book(grade, subject, book_id):
 
         image_urls = []
         image_paths = []
+        image_errors = []
 
         for image_number, image_tag in enumerate(page_images, start=1):
             image_source = image_tag.get("src")
             if not image_source:
+                print("Failed to download image", image_number, "on page", page_index, ": missing image URL")
+                image_errors.append(
+                    {
+                        "image_number": image_number,
+                        "image_source": "missing",
+                        "error": "The image tag has no source URL",
+                    }
+                )
                 continue
 
-            # ? A few Medle links have extra text before the real image URL
-            for url_start in ["https://", "http://"]:
-                if url_start in image_source and not image_source.startswith(url_start):
-                    image_source = image_source[image_source.find(url_start):]
-                    break
+            original_image_source = image_source
 
-            image_url = urljoin(
-                f"{url}mobiletextbook/readContent/{grade}/{book_id}",
-                image_source,
-            )
-            parsed_image_url = urlparse(image_url)
-            if parsed_image_url.scheme not in ["http", "https"] or not parsed_image_url.netloc:
-                raise ValueError(f"Invalid image link: {image_source}")
+            try:
+                # ? A few Medle links have extra text before the real image URL
+                for url_start in ["https://", "http://"]:
+                    if url_start in image_source and not image_source.startswith(url_start):
+                        image_source = image_source[image_source.find(url_start):]
+                        break
 
-            image_extension = Path(parsed_image_url.path).suffix.lower()
-            if image_extension not in [".png", ".jpg", ".jpeg"]:
-                raise ValueError(f"Unsupported image type: {image_extension}")
+                image_url = urljoin(
+                    f"{url}mobiletextbook/readContent/{grade}/{book_id}",
+                    image_source,
+                )
+                parsed_image_url = urlparse(image_url)
+                if parsed_image_url.scheme not in ["http", "https"] or not parsed_image_url.netloc:
+                    raise ValueError(f"Invalid image link: {image_source}")
 
-            image_path = book_folder / f"{page_number}_{image_number:02d}{image_extension}"
-            if image_path.exists():
-                image_bytes = image_path.read_bytes()
-                print("THE IMAGE IS THERE", image_path)
-            else:
-                image_response = requests.get(image_url, timeout=15)
-                image_response.raise_for_status()
-                image_bytes = image_response.content
+                image_extension = Path(parsed_image_url.path).suffix.lower()
+                if image_extension not in [".png", ".jpg", ".jpeg"]:
+                    raise ValueError(f"Unsupported image type: {image_extension}")
 
-            if image_extension == ".png" and not image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-                raise ValueError(f"The downloaded file is not a valid PNG: {image_url}")
-            if image_extension in [".jpg", ".jpeg"] and not image_bytes.startswith(b"\xff\xd8"):
-                raise ValueError(f"The downloaded file is not a valid JPEG: {image_url}")
+                image_path = book_folder / f"{page_number}_{image_number:02d}{image_extension}"
+                image_bytes = None
 
-            if not image_path.exists():
-                with image_path.open("wb") as image_file:
-                    image_file.write(image_bytes)
-                print("Successfully downloaded", image_url)
-                time.sleep(0.1)
+                if image_path.exists():
+                    existing_image_bytes = image_path.read_bytes()
+                    if is_valid_image(image_extension, existing_image_bytes):
+                        image_bytes = existing_image_bytes
+                        print("THE IMAGE IS THERE", image_path)
+                    else:
+                        print("Existing image is invalid; downloading it again", image_path)
 
-            image_urls.append(image_url)
-            image_paths.append(image_path.relative_to(project_root).as_posix())
-            image_count += 1
+                if image_bytes is None:
+                    image_response = requests.get(image_url, timeout=15)
+                    image_response.raise_for_status()
+                    image_bytes = image_response.content
+
+                    if not is_valid_image(image_extension, image_bytes):
+                        raise ValueError(f"The downloaded file is not a valid image: {image_url}")
+
+                    with image_path.open("wb") as image_file:
+                        image_file.write(image_bytes)
+                    print("Successfully downloaded", image_url)
+                    time.sleep(0.1)
+
+                image_urls.append(image_url)
+                image_paths.append(image_path.relative_to(project_root).as_posix())
+                image_count += 1
+            except (requests.RequestException, OSError, ValueError) as error:
+                print(
+                    "Failed to download image",
+                    image_number,
+                    "on page",
+                    page_index,
+                    ":",
+                    error,
+                )
+                image_errors.append(
+                    {
+                        "image_number": image_number,
+                        "image_source": original_image_source,
+                        "error": str(error),
+                    }
+                )
+
+        expected_image_count = len(page_images)
+        downloaded_image_count = len(image_paths)
+        if expected_image_count == 0:
+            image_status = "no_images"
+        elif not image_errors:
+            image_status = "downloaded"
+        elif downloaded_image_count:
+            image_status = "partial"
+        else:
+            image_status = "failed"
+
+        image_error_count += len(image_errors)
 
         topics = list(dict.fromkeys(part["topic"] for part in page_content_parts))
         content_ids = [
@@ -284,6 +354,10 @@ def download_book(grade, subject, book_id):
             "text": page_text,
             "image_urls": image_urls,
             "image_paths": image_paths,
+            "expected_image_count": expected_image_count,
+            "downloaded_image_count": downloaded_image_count,
+            "image_status": image_status,
+            "image_errors": image_errors,
             "content_id": content_ids[0],
             "content_ids": content_ids,
             "topic": topics[0],
@@ -297,43 +371,51 @@ def download_book(grade, subject, book_id):
         saved_page_numbers.add(page_index)
         print("Successfully saved page manifest", manifest_path)
 
-    if not saved_page_numbers:
+    if not saved_page_numbers and target_page_numbers is None:
         raise ValueError(f"No pages were saved for book {book_id}")
 
-    print(
-        "Finished",
-        subject,
-        "with",
-        len(saved_page_numbers),
-        "pages from",
-        min(saved_page_numbers),
-        "to",
-        max(saved_page_numbers),
-        "and",
-        image_count,
-        "images",
-    )
+    if saved_page_numbers:
+        print(
+            "Finished",
+            subject,
+            "with",
+            len(saved_page_numbers),
+            "pages from",
+            min(saved_page_numbers),
+            "to",
+            max(saved_page_numbers),
+            "and",
+            image_count,
+            "images and",
+            image_error_count,
+            "image errors",
+        )
+    elif target_page_numbers is not None:
+        print("No requested pages were returned for", subject, grade)
 
     return {
         "subject": subject,
         "book_id": book_id,
         "page_count": len(saved_page_numbers),
         "image_count": image_count,
+        "image_error_count": image_error_count,
+        "not_found_page_numbers": not_found_page_numbers,
     }
 
 
-for grade in grades:
-    selected_subjects, selected_books = find_grade_books(grade)
-    if not selected_books:
-        raise ValueError(f"No selected books were found for grade {grade}")
+if __name__ == "__main__":
+    for grade in grades:
+        selected_subjects, selected_books = find_grade_books(grade)
+        if not selected_books:
+            raise ValueError(f"No selected books were found for grade {grade}")
 
-    print("Selected subjects for grade", grade, ":", selected_subjects)
+        print("Selected subjects for grade", grade, ":", selected_subjects)
 
-    for book in selected_books:
-        book_summaries.append(
-            download_book(grade, book["subject"], book["book_id"])
-        )
+        for book in selected_books:
+            book_summaries.append(
+                download_book(grade, book["subject"], book["book_id"])
+            )
 
-    print("Finished grade", grade, "for", len(selected_books), "selected books")
+        print("Finished grade", grade, "for", len(selected_books), "selected books")
 
-print("Finished both grades for", len(book_summaries), "selected books")
+    print("Finished both grades for", len(book_summaries), "selected books")

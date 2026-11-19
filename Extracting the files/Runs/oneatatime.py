@@ -113,7 +113,7 @@ for test_index, i in enumerate(texts):
                     else:
                         # ? Copying the jpg to file location
                         the_actual_jpg = r.content
-                        file_container = Path(f"/Users/Robot/Desktop/Hackathons/STEM2CONNECTAI/books/{grade}rangi/{grade_book_name}")
+                        file_container = Path(f"/Users/Robot/Desktop/Hackathons/STEM2CONNECTAI/books timeline/Extracted raw files/{grade}rangi/{grade_book_name}")
                         file_container.mkdir(exist_ok = True, parents= True)
                         file_location = Path(f"{file_container}/{page_number}.jpg")
                         if file_location.exists() == False:

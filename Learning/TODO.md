@@ -1,0 +1,2 @@
+- [ ] Move the `grade` variable into the loop so it is set for each selected grade.
+- [ ] Collect grade entries from `<li>` elements instead of `<a>` elements and rename the variable accordingly.

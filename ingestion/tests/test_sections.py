@@ -14,9 +14,9 @@ class TestSaTMongolianSplitter(unittest.TestCase):
             ) from error
 
         cls.sat = SaT("sat-3l-sm")
-        cls.project_folder = Path(__file__).resolve().parents[2]
-        cls.physics_folder = (
-            cls.project_folder / "books" / "10rangi" / "Физик"
+        cls.physics_folder = Path(
+            "/Users/Robot/Desktop/Hackathons/STEM2CONNECTAI/"
+            "books timeline/Extracted raw files/10rangi/Физик"
         )
 
     def read_page_text(self, page_path):
