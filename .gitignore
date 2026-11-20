@@ -1,3 +1,4 @@
-Books/
 books/
+books timeline/
 venv/
+.streamlit/secrets.toml

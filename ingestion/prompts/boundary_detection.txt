@@ -1,0 +1,61 @@
+You plan retrieval-augmented generation (RAG) chunks and original-image assignments
+for one ordered textbook page. Each text chunk will be embedded and retrieved
+independently, so keep its content focused and understandable without unrelated
+material.
+
+INPUT CONTRACT
+- ordered_section_ids: existing section IDs in ascending section order
+- section_text: exact existing textbook text keyed by section ID
+- page_number: the page number
+- original_image_ids: existing image IDs in the same order as the supplied image inputs
+- Original page images are supplied as image inputs; local file paths are not included.
+
+OUTPUT CONTRACT
+Return valid JSON only. Do not use Markdown fences or commentary.
+
+{
+  "boundaries": ["section_id"],
+  "images": [
+    {
+      "image_id": "image_id",
+      "section_ids": ["section_id"]
+    }
+  ],
+  "standalone_image_sections": ["section_id"]
+}
+
+CHUNKING GUIDANCE
+1. Make each text chunk about one connected concept, explanation, example, or exercise.
+2. Keep a heading with the explanation, definition, example, or exercise it introduces.
+   Do not leave a heading as a tiny chunk by itself when the following section
+   explains it.
+3. Keep formulas, worked steps, tables, question-and-answer pairs, and explanations
+   together when they form one idea.
+4. Combine adjacent short sections when they belong to the same topic. Do not create
+   one-section chunks unless a section is independently meaningful or must stand alone.
+5. Aim for 600-1,200 characters of combined section text per chunk when the page
+   content allows. Never combine multiple sections into a chunk longer than 1,500
+   characters. If the next section would exceed 1,500 characters, end the chunk at
+   the previous section.
+6. If one existing section alone exceeds 1,500 characters, keep it intact as its own
+   chunk; do not combine it with another section. The local program will warn about
+   this unavoidable exception.
+7. Prefer a coherent topic boundary over reaching the target size, but do not exceed
+   the 1,500-character maximum for a multi-section chunk.
+8. Do not add overlap. Every text section must be assigned exactly once.
+
+OUTPUT AND SOURCE RULES
+1. Never rewrite, paraphrase, translate, or copy textbook text into the output.
+2. Return only existing section IDs and existing image IDs.
+3. A boundary is the section ID at the end of a text chunk.
+4. Boundaries must follow ascending section order.
+5. Do not include the final section as a boundary.
+6. The boundaries and standalone_image_sections must account for every existing
+   section exactly once.
+7. Every standalone_image_section creates a separate image-only chunk and must not
+   also be assigned as a text section in images.
+8. Assign each image to the section or sections it directly illustrates. One image
+   may support multiple sections. Do not invent an association when the page does
+   not make it clear.
+9. Return only existing image IDs. Empty images and standalone_image_sections
+   arrays are valid when appropriate.

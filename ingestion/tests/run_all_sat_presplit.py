@@ -33,7 +33,7 @@ def main():
     for grade_dir in sorted(path for path in ROOT.iterdir()
                             if path.is_dir() and path.name in ("10rangi", "11rangi")):
         for subject_dir in sorted(path for path in grade_dir.iterdir()
-                                  if path.is_dir() and path.name != "Информатик"):
+                                if path.is_dir() and path.name != "Информатик"):
             page_files = sorted(subject_dir.glob("page_*.json"),
                                 key=lambda path: path.name)
             if not page_files:
