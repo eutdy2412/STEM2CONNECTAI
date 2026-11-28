@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+from contextlib import asynccontextmanager
 from typing import Any, Literal, Union
 
 from fastapi import FastAPI, Request
@@ -13,6 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, validator
 
 from .backend import TutorBackend
+from .data_bootstrap import prepare_r2_data
 
 
 class HistoryMessage(BaseModel):
@@ -76,7 +79,14 @@ def _subject_for_request(catalog: dict[str, Any], grade: str, subject_id: str) -
 
 def create_app(backend: Any | None = None) -> FastAPI:
     tutor = backend or TutorBackend()
-    app = FastAPI(title="Textbook Tutor API", version="1.0.0")
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if backend is None:
+            await asyncio.to_thread(prepare_r2_data)
+        yield
+
+    app = FastAPI(title="Textbook Tutor API", version="1.0.0", lifespan=lifespan)
     origins = [
         origin.strip()
         for origin in os.environ.get(

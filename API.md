@@ -125,16 +125,43 @@ Errors use `invalid`, `rate_limited` (with `retry_after` seconds), or `server`.
 Vite development origins `http://localhost:5173` and
 `http://127.0.0.1:5173`. Configure the frontend's `VITE_API_BASE_URL` for the
 API origin in its environment; do not bake credentials into browser code.
-For deployment, serve the frontend and API over HTTPS (normally by terminating
-TLS at the deployment reverse proxy) and set the CORS allowlist to the exact
-HTTPS frontend origin. The local run command is HTTP-only and is not an HTTPS
-deployment. `.env.example` and `frontend/.env.example` are platform-neutral
-variable templates, not host configuration. No hosting provider is selected
-or configured. Deployment is blocked until project-account authorization and
-quota are confirmed, a host is chosen, persistent compatible catalog/index
-availability is arranged, legal permissions for hosting the source material
-are confirmed, HTTPS and the exact CORS origin are configured, SSE proxy
-timeouts are validated, and host-level abuse/cost controls are in place.
+
+## Render deployment
+
+Render is the selected host, but the service is not deployed yet. Create a
+Python Web Service from the `image-feature-web-dev` branch with:
+
+```text
+Build command: pip install -r requirements.txt
+Start command: uvicorn tutor_api.main:app --host 0.0.0.0 --port $PORT
+Health check path: /api/health
+```
+
+The private R2 bucket must contain these ZIP objects:
+
+- `chroma_full_corpus_gemini_embedding_2.zip`
+- `complete_corpus.zip`
+- `Extracted raw files.zip`
+
+At startup, the API downloads and safely unpacks them into the default Chroma,
+catalog, and image paths. R2 object keys can be overridden with
+`R2_CHROMA_OBJECT_KEY`, `R2_CATALOG_OBJECT_KEY`, and `R2_IMAGES_OBJECT_KEY`.
+On Render, set `R2_DATA_REQUIRED=true` and add `R2_ACCOUNT_ID`,
+`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_NAME` as environment
+variables. Keep the access key and secret out of GitHub and browser code. Local
+development skips this step when R2 is not configured.
+
+Also set `GEMINI_API_KEY` and `GEMINI_CHAT_MODEL`. After deploying the frontend,
+set `API_CORS_ORIGINS` to its exact HTTPS origin and set the frontend's
+`VITE_API_BASE_URL` to the API service URL. Serve both over HTTPS. The local run
+command is HTTP-only and is not an HTTPS deployment. `.env.example` and
+`frontend/.env.example` are templates, not host configuration.
+
+Render free services have limited memory and ephemeral storage. The index must
+be downloaded after each fresh instance/deployment; cold-start time, Chroma
+memory use, SSE proxy behavior, Gemini access, and overall cost still require
+live verification. Do not claim a working deployment until `/api/health`,
+`/api/catalog`, and a live cited chat have been checked.
 
 Feedback persistence and server-side chat-history storage are not provided;
 the browser sends prior messages with each follow-up request.

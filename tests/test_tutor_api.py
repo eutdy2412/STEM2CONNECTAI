@@ -238,6 +238,17 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(client.get("/api/catalog").json(), CATALOG)
         self.assertEqual(client.get("/api/health").json(), {"status": "ok"})
 
+    def test_application_bootstraps_data_only_for_the_real_backend(self):
+        with patch("tutor_api.main.prepare_r2_data") as prepare:
+            with TestClient(create_app()) as client:
+                self.assertEqual(client.get("/api/health").json(), {"status": "ok"})
+            prepare.assert_called_once_with()
+
+        with patch("tutor_api.main.prepare_r2_data") as prepare:
+            with TestClient(create_app(StubBackend())):
+                pass
+            prepare.assert_not_called()
+
     def test_cors_is_restricted_to_configured_frontend_origins(self):
         with patch.dict("os.environ", {"API_CORS_ORIGINS": "https://tutor.example"}):
             client = TestClient(create_app(StubBackend()))
