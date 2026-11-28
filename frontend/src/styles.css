@@ -1607,6 +1607,23 @@ textarea:disabled {
     display: none;
   }
 
+  .history-search,
+  .history-search input {
+    min-height: 44px;
+  }
+
+  .citation {
+    display: inline-grid;
+    min-width: 32px;
+    min-height: 32px;
+    margin: 0 1px;
+    padding: 0;
+    place-items: center;
+    line-height: 32px;
+    vertical-align: middle;
+    touch-action: manipulation;
+  }
+
   .drawer-layer {
     display: block;
   }
@@ -1839,7 +1856,8 @@ textarea:disabled {
     display: none;
     width: 100%;
     height: min(var(--sheet-height, 62dvh), 90dvh, 760px);
-    min-height: 320px;
+    max-height: calc(100dvh - 8px);
+    min-height: 0;
     padding-bottom: env(safe-area-inset-bottom);
     background: var(--bg);
     border: 1px solid var(--border);
