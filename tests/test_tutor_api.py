@@ -1,11 +1,16 @@
 import asyncio
+import io
 import json
+import shutil
 import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from ingestion.stages.embed_store import (
     DOCUMENT_FORMAT,
@@ -290,7 +295,13 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual([item.text for item in request.history], [f"msg {i}" for i in range(2, 12)])
         self.assertEqual(subject["book_id"], "258")
 
-    def _real_backend(self, answer="Newton's first law applies [1].", collection=None, models=None):
+    def _real_backend(
+        self,
+        answer="Newton's first law applies [1].",
+        collection=None,
+        models=None,
+        image_root=None,
+    ):
         models = models or FakeModels(answer)
         client = FakeClient(models)
         backend = TutorBackend(
@@ -299,8 +310,57 @@ class TutorApiTests(unittest.TestCase):
             client_factory=lambda _settings, _key: client,
             api_key_loader=lambda: "offline-test-key",
             chat_model="verified-test-model",
+            image_root=image_root,
         )
         return backend, models, client
+
+    def _image_root(self, image_ids, image_bytes=None):
+        root = Path(__file__).parent / f".image-context-{uuid4().hex}"
+        root.mkdir()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        page_dir = root / "10rangi" / "Физик"
+        page_dir.mkdir(parents=True)
+        image_paths = [
+            f"books/10rangi/Физик/042_{index:02}.png"
+            for index in range(1, len(image_ids) + 1)
+        ]
+        manifest = {
+            "grade": "10",
+            "subject": "Физик",
+            "book_id": "258",
+            "page_index": 42,
+            "image_paths": image_paths,
+        }
+        (page_dir / "page_042.json").write_text(json.dumps(manifest), encoding="utf-8")
+        if image_bytes is not None:
+            for index, _image_id in enumerate(image_ids, start=1):
+                (page_dir / f"042_{index:02}.png").write_bytes(image_bytes(index))
+        return root
+
+    @staticmethod
+    def _png_bytes(_index=1):
+        image = Image.new("RGB", (4, 4), color=(12, 34, 56))
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    def _image_collection(self, image_ids):
+        return FakeCollection(
+            [
+                {
+                    "id": "matching",
+                    "document": "Force changes motion.",
+                    "metadata": {
+                        "grade": "10",
+                        "subject": "Физик",
+                        "book_id": "258",
+                        "page_start": 42,
+                        "page_end": 43,
+                        "image_ids_json": json.dumps(image_ids),
+                    },
+                }
+            ]
+        )
 
     def test_real_service_filters_by_grade_subject_and_book_and_sends_only_matching_sources(self):
         collection = FakeCollection(
@@ -379,6 +439,125 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(source["page_kind"], "medle_reader_label")
         self.assertEqual(source["excerpt"], "Text with no indexed page metadata.")
 
+    def test_associated_images_are_sent_with_their_source_and_preserve_citations(self):
+        image_ids = ["page_042_i01"]
+        root = self._image_root(image_ids, self._png_bytes)
+        backend, models, _client = self._real_backend(
+            collection=self._image_collection(image_ids),
+            image_root=root,
+        )
+        events = asyncio.run(self._collect(backend))
+
+        source_event = next(event for event in events if event["event"] == "sources")
+        self.assertEqual(source_event["data"]["sources"][0]["source_id"], "matching")
+        self.assertEqual(source_event["data"]["sources"][0]["n"], 1)
+        self.assertEqual(source_event["data"]["sources"][0]["excerpt"], "Force changes motion.")
+        self.assertNotIn("_image_ids", source_event["data"]["sources"][0])
+        image_status = next(event for event in events if event["event"] == "image_status")
+        self.assertEqual(image_status["data"], {"status": "used", "count": 1})
+
+        parts = models.contents[-1]["parts"]
+        self.assertIn("[1] Force changes motion.", parts[0]["text"])
+        self.assertIn("source [1]", parts[1]["text"])
+        image_part = parts[2]
+        self.assertEqual(image_part.inline_data.mime_type, "image/png")
+        self.assertEqual(image_part.inline_data.data, self._png_bytes())
+        self.assertEqual(
+            next(event["data"]["text"] for event in events if event["event"] == "delta"),
+            "Newton's first law applies [1].",
+        )
+
+    def test_single_page_image_association_works_without_page_end_metadata(self):
+        image_ids = ["page_042_i01"]
+        root = self._image_root(image_ids, self._png_bytes)
+        collection = self._image_collection(image_ids)
+        del collection.records[0]["metadata"]["page_end"]
+        backend, models, _client = self._real_backend(
+            collection=collection,
+            image_root=root,
+        )
+        events = asyncio.run(self._collect(backend))
+
+        image_status = next(event for event in events if event["event"] == "image_status")
+        self.assertEqual(image_status["data"], {"status": "used", "count": 1})
+        image_parts = [
+            part for part in models.contents[-1]["parts"]
+            if getattr(part, "inline_data", None) is not None
+        ]
+        self.assertEqual(len(image_parts), 1)
+        self.assertEqual(image_parts[0].inline_data.mime_type, "image/png")
+
+    def test_image_outside_indexed_source_range_is_not_attached(self):
+        image_ids = ["page_042_i01"]
+        root = self._image_root(image_ids, self._png_bytes)
+        collection = self._image_collection(image_ids)
+        collection.records[0]["metadata"]["page_start"] = 40
+        collection.records[0]["metadata"]["page_end"] = 41
+        backend, models, _client = self._real_backend(
+            collection=collection,
+            image_root=root,
+        )
+        events = asyncio.run(self._collect(backend))
+
+        image_status = next(event for event in events if event["event"] == "image_status")
+        self.assertEqual(image_status["data"], {"status": "text_only", "warning": "missing"})
+        self.assertEqual(len(models.contents[-1]["parts"]), 1)
+        self.assertIn("[1] Force changes motion.", models.contents[-1]["parts"][0]["text"])
+        self.assertTrue(any(event["event"] == "delta" for event in events))
+
+    def test_missing_and_invalid_images_fall_back_to_text_with_safe_status(self):
+        image_ids = ["page_042_i01"]
+        missing_root = Path(__file__).parent / f".missing-image-root-{threading.get_ident()}"
+        backend, models, _client = self._real_backend(
+            collection=self._image_collection(image_ids),
+            image_root=missing_root,
+        )
+        events = asyncio.run(self._collect(backend))
+        image_status = next(event for event in events if event["event"] == "image_status")
+        self.assertEqual(image_status["data"], {"status": "text_only", "warning": "missing"})
+        self.assertEqual(len(models.contents[-1]["parts"]), 1)
+        self.assertIn("[1] Force changes motion.", models.contents[-1]["parts"][0]["text"])
+        self.assertNotIn(str(missing_root), json.dumps(events))
+
+        root = self._image_root(image_ids, lambda _index: b"not an image")
+        backend, models, _client = self._real_backend(
+            collection=self._image_collection(image_ids),
+            image_root=root,
+        )
+        events = asyncio.run(self._collect(backend))
+        image_status = next(event for event in events if event["event"] == "image_status")
+        self.assertEqual(image_status["data"], {"status": "text_only", "warning": "invalid"})
+        self.assertEqual(len(models.contents[-1]["parts"]), 1)
+        self.assertTrue(any(event["event"] == "delta" for event in events))
+
+    def test_image_count_and_byte_limits_report_fallback_without_dropping_text(self):
+        image_ids = [f"page_042_i{index:02}" for index in range(1, 8)]
+        root = self._image_root(image_ids, self._png_bytes)
+        backend, models, _client = self._real_backend(
+            collection=self._image_collection(image_ids),
+            image_root=root,
+        )
+        events = asyncio.run(self._collect(backend))
+        image_status = next(event for event in events if event["event"] == "image_status")
+        self.assertEqual(image_status["data"], {"status": "partial", "warning": "limit"})
+        self.assertEqual(
+            sum(hasattr(part, "inline_data") and part.inline_data is not None
+                for part in models.contents[-1]["parts"]),
+            6,
+        )
+        self.assertIn("[1] Force changes motion.", models.contents[-1]["parts"][0]["text"])
+
+        root = self._image_root(["page_042_i01"], lambda _index: b"x" * (5 * 1024 * 1024 + 1))
+        backend, models, _client = self._real_backend(
+            collection=self._image_collection(["page_042_i01"]),
+            image_root=root,
+        )
+        events = asyncio.run(self._collect(backend))
+        image_status = next(event for event in events if event["event"] == "image_status")
+        self.assertEqual(image_status["data"], {"status": "text_only", "warning": "limit"})
+        self.assertEqual(len(models.contents[-1]["parts"]), 1)
+        self.assertTrue(any(event["event"] == "delta" for event in events))
+
     async def _collect(self, backend):
         request = SimpleNamespace(
                 question=REQUEST["question"],
@@ -402,6 +581,50 @@ class TutorApiTests(unittest.TestCase):
         delta = next(event["data"]["text"] for event in events if event["event"] == "delta")
         self.assertEqual(delta, "Supported [1], invented . HTML")
         self.assertNotIn("<", delta)
+
+    def test_valid_non_first_source_citation_is_preserved(self):
+        collection = FakeCollection(
+            [
+                {
+                    "id": "source-one",
+                    "document": "First source passage.",
+                    "metadata": {
+                        "grade": "10",
+                        "subject": "Физик",
+                        "book_id": "258",
+                        "page_start": 42,
+                        "page_end": 42,
+                    },
+                },
+                {
+                    "id": "source-two",
+                    "document": "Second source passage.",
+                    "metadata": {
+                        "grade": "10",
+                        "subject": "Физик",
+                        "book_id": "258",
+                        "page_start": 43,
+                        "page_end": 43,
+                    },
+                },
+            ]
+        )
+        backend, _models, _client = self._real_backend(
+            answer="The second passage supports this claim [2].",
+            collection=collection,
+        )
+        events = asyncio.run(self._collect(backend))
+        delta = next(event["data"]["text"] for event in events if event["event"] == "delta")
+        self.assertEqual(delta, "The second passage supports this claim [2].")
+
+    def test_uncited_answer_fails_closed_without_fabricated_citation_or_delta(self):
+        backend, _models, _client = self._real_backend(answer="This answer has no citation.")
+        events = asyncio.run(self._collect(backend))
+        self.assertNotIn("delta", [event["event"] for event in events])
+        error = events[-1]
+        self.assertEqual(error["event"], "error")
+        self.assertEqual(error["data"]["code"], "server")
+        self.assertNotIn("[1]", json.dumps(events))
 
     def test_not_found_is_explicit_and_never_emits_answer_delta(self):
         backend, _models, _client = self._real_backend(answer="NOT_FOUND")

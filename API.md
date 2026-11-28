@@ -5,30 +5,60 @@ Streamlit `app.py` remains unchanged.
 
 ## Local run
 
-From the project root, configure the server-side Gemini key and the exact
-chat model ID you have verified for the current provider/API. The backend has
-no chat-model default:
+From the project root, configure the server-side Gemini key and required chat
+model. The backend has no chat-model default:
 
-Latest verified suites pass 19 chunk tests and 24 API/UI Python tests. The
-separate frontend suite passes 13 tests and has a passing Vite no-write build.
-These results do not establish live retrieval or answer quality.
+Latest verification passes 37 Python API/UI tests, 14 frontend tests, and the
+Vite production build. These offline checks do not establish provider
+authorization, retrieval relevance, or general answer quality. One sample
+answer about measurement error was checked against Grade 10 Physics Medle
+pages 113–114: the core rules matched, but duplicated example text was
+observed and citation-number mapping was not independently confirmed.
 
 ```sh
-export GEMINI_API_KEY="..."
-export GEMINI_CHAT_MODEL="<officially-verified-chat-model-id>"
+export GEMINI_API_KEY="your-server-side-key"
+export GEMINI_CHAT_MODEL="gemini-3.5-flash-lite"
+export TEXTBOOK_IMAGE_ROOT="books timeline/Extracted raw files"
 .venv/bin/uvicorn tutor_api.main:app --host 127.0.0.1 --port 8000
 ```
 
-`GEMINI_CHAT_MODEL` is required from the process environment. Replace the
-placeholder with an exact chat model ID after verifying it against the
-provider's current model documentation; no chat model ID is currently recorded
-as verified. The API reads the existing index metadata and query-embedding
-format from the Chroma collection.
+`GEMINI_CHAT_MODEL` is required from the process environment. The currently
+verified model ID is `gemini-3.5-flash-lite`; [Google's model
+documentation](https://ai.google.dev/gemini-api/docs/models) lists image input
+support. No project-account API call has been made, so authorization and quota
+remain unverified. `.env.example` is a committed template only: the
+API does not load it automatically. Never commit actual credentials. The API
+reads the existing index metadata and query-embedding format from the Chroma
+collection.
 Defaults are `ingestion/data/chroma_full_corpus_gemini_embedding_2` and
 `full_corpus_text_chunks_embedding_2`; override with `CHROMA_PERSIST_PATH` and
 `CHROMA_COLLECTION_NAME` if the deployed index uses other names. The catalog
 is derived from `books timeline/Chunked files/complete_corpus`; override with
 `CHUNK_CATALOG_DIR`.
+`TEXTBOOK_IMAGE_ROOT` must point to the raw textbook tree. The local example is
+`books timeline/Extracted raw files` (quoted in `.env.example` because it
+contains spaces). On a host, mount the authorized tree and set this variable to
+the mounted root. Preserve manifests at
+`<root>/<grade>rangi/<subject>/page_NNN.json` and keep each manifest's
+referenced image files alongside it; missing raw files make image context
+unavailable and may result in text-only answers.
+
+## Image context contract
+
+Text retrieval selects the relevant Chroma chunks first. The backend then uses
+their associated image IDs and the raw page manifests to load local PNG/JPEG
+files. When available, these images are sent with the retrieved text from the
+server to Gemini; they are not sent to the browser. There is no image-vector
+search or image index.
+
+The SSE `image_status` event reports `used`, `partial`, or `text_only` when
+image context is present. Missing, invalid, or over-limit images cause a visible
+UI warning. Successfully loaded images may still be used with a `partial`
+warning; if none load, the request continues text-only. Backend safety caps are
+6 images per request, 5 MiB per image, 20 MiB total image bytes, 8,192 pixels
+per dimension, and 20 megapixels per image. Only PNG/JPEG files are accepted.
+Confirm legal and provider permissions before configuring image context,
+because source images are transmitted to Gemini.
 
 The answer service opens the configured index only when `/api/chat` is called.
 It requires the validated `embedding_dimension` metadata produced by the
@@ -77,7 +107,8 @@ semantic review.
 - `POST /api/chat` — accepts `chat_id`, `grade`, `subject_id`, `question`,
   `history` (only the latest ten messages are forwarded), and `ui_language`.
   The response is SSE: `status` (`searching`, then `writing`), `sources`,
-  `delta`, and `done` (`done` or `not_found`), or a machine-readable `error`.
+  optional `image_status`, `delta`, and `done` (`done` or `not_found`), or a
+  machine-readable `error`.
   The provider stream is buffered until citation/HTML validation finishes, then
   emitted as one complete `delta`; disconnecting the browser closes the active
   provider stream.
@@ -97,7 +128,13 @@ API origin in its environment; do not bake credentials into browser code.
 For deployment, serve the frontend and API over HTTPS (normally by terminating
 TLS at the deployment reverse proxy) and set the CORS allowlist to the exact
 HTTPS frontend origin. The local run command is HTTP-only and is not an HTTPS
-deployment.
+deployment. `.env.example` and `frontend/.env.example` are platform-neutral
+variable templates, not host configuration. No hosting provider is selected
+or configured. Deployment is blocked until project-account authorization and
+quota are confirmed, a host is chosen, persistent compatible catalog/index
+availability is arranged, legal permissions for hosting the source material
+are confirmed, HTTPS and the exact CORS origin are configured, SSE proxy
+timeouts are validated, and host-level abuse/cost controls are in place.
 
 Feedback persistence and server-side chat-history storage are not provided;
 the browser sends prior messages with each follow-up request.

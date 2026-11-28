@@ -7,3 +7,8 @@ venv/
 .venv/
 ingestion/data/chapter_embedding_poc/
 .streamlit/secrets.toml
+
+# Local environment files; keep the committed templates trackable.
+.env
+.env.*
+!.env.example

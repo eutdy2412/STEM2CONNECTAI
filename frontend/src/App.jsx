@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { consumeSSE, createInactivityTimer, loadCatalog, postChat } from "./api.js";
-import { getCopy } from "./i18n.js";
+import { getCopy, imageStatusWarning } from "./i18n.js";
 import { scrollBehaviorForMotion } from "./motion.js";
 import {
   createChat,
@@ -555,6 +555,7 @@ export default function App() {
         text: "",
         sources: [],
         error: null,
+        imageStatus: null,
         question,
       });
     } else {
@@ -565,6 +566,7 @@ export default function App() {
         question,
         text: "",
         sources: [],
+        imageStatus: null,
         createdAt: Date.now(),
       };
       patchChat(chat.id, (current) => ({
@@ -609,6 +611,16 @@ export default function App() {
         }
       } else if (event.event === "sources") {
         patchMessage(chat.id, messageId, { sources: Array.isArray(data.sources) ? data.sources : [] });
+      } else if (event.event === "image_status") {
+        const status = ["used", "partial", "text_only"].includes(data.status)
+          ? data.status
+          : "";
+        const warning = ["missing", "invalid", "limit"].includes(data.warning)
+          ? data.warning
+          : "";
+        patchMessage(chat.id, messageId, {
+          imageStatus: status ? { status, warning } : null,
+        });
       } else if (event.event === "delta") {
         patchMessage(chat.id, messageId, (message) => ({
           ...message,
@@ -1056,6 +1068,11 @@ export default function App() {
                         )}
                         {message.status === "writing" && !message.text && (
                           <div className="status-writing" role="status">{t.writing}</div>
+                        )}
+                        {imageStatusWarning(message.imageStatus, language) && (
+                          <p className="missing-source-warning" role="note">
+                            ⓘ {imageStatusWarning(message.imageStatus, language)}
+                          </p>
                         )}
                         {message.status === "stopped" && <span className="status-label">{t.stopped}</span>}
                         {message.status === "not_found" && (

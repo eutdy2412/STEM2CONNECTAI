@@ -81,6 +81,12 @@ export const COPY = {
     reloadMessage: "Something broke. Reload the page to continue.",
     reload: "Reload",
     noPageWarning: "No textbook page was attached to this answer. Be careful.",
+    imageUnavailable: "Associated textbook diagrams were unavailable; this answer may not reflect them.",
+    imageInvalid: "Some associated textbook diagrams could not be read; this answer may not reflect them.",
+    imageLimit: "Some associated diagrams exceeded size limits; this answer may not reflect them.",
+    imagesTextOnlyUnavailable: "No associated diagrams could be loaded; this answer uses textbook text only.",
+    imagesTextOnlyInvalid: "Associated diagrams could not be read; this answer uses textbook text only.",
+    imagesTextOnlyLimit: "Associated diagrams exceeded size limits; this answer uses textbook text only.",
     about: "About",
     aboutTitle: "About Textbook Tutor",
     aboutText: "Choose a grade and subject, then ask a question. The tutor searches the selected textbook and answers from its pages. Each answer shows the Medle page labels and passages used, so you can check the source yourself.",
@@ -174,6 +180,12 @@ export const COPY = {
     reloadMessage: "Ямар нэг зүйл эвдэрлээ. Үргэлжлүүлэхийн тулд хуудсаа дахин ачаална уу.",
     reload: "Дахин ачаалах",
     noPageWarning: "Энэ хариултад сурах бичгийн хуудас хавсаргаагүй байна. Болгоомжтой хандаарай.",
+    imageUnavailable: "Холбоотой сурах бичгийн зураг олдсонгүй. Хариултад эдгээр зураг тусгагдаагүй байж болно.",
+    imageInvalid: "Холбоотой сурах бичгийн зарим зургийг уншиж чадсангүй. Хариултад эдгээр зураг тусгагдаагүй байж болно.",
+    imageLimit: "Зарим холбоотой зураг хэмжээний хязгаараас хэтэрсэн. Хариултад эдгээр зураг тусгагдаагүй байж болно.",
+    imagesTextOnlyUnavailable: "Холбоотой зураг ачаалж чадсангүй. Энэ хариулт зөвхөн сурах бичгийн текстэд тулгуурлав.",
+    imagesTextOnlyInvalid: "Холбоотой зургийг уншиж чадсангүй. Энэ хариулт зөвхөн сурах бичгийн текстэд тулгуурлав.",
+    imagesTextOnlyLimit: "Холбоотой зураг хэмжээний хязгаараас хэтэрсэн. Энэ хариулт зөвхөн сурах бичгийн текстэд тулгуурлав.",
     about: "Тухай",
     aboutTitle: "Сурах бичгийн туслахын тухай",
     aboutText: "Анги, хичээлээ сонгоод асуултаа бичнэ үү. Туслах сонгосон сурах бичгээс хайж, түүний хуудсанд тулгуурлан хариулна. Хариулт бүрт ашигласан хэсэг болон Medle хуудасны тэмдэглэгээг харуулах тул та эх сурвалжийг өөрөө шалгах боломжтой.",
@@ -189,4 +201,24 @@ export const COPY = {
 
 export function getCopy(language) {
   return COPY[language] ?? COPY.mn;
+}
+
+export function imageStatusWarning(status, language) {
+  const copy = getCopy(language);
+  if (!status || !["partial", "text_only"].includes(status.status)) return "";
+  const warning = ["missing", "invalid", "limit"].includes(status.warning)
+    ? status.warning
+    : "missing";
+  if (status.status === "text_only") {
+    return {
+      missing: copy.imagesTextOnlyUnavailable,
+      invalid: copy.imagesTextOnlyInvalid,
+      limit: copy.imagesTextOnlyLimit,
+    }[warning];
+  }
+  return {
+    missing: copy.imageUnavailable,
+    invalid: copy.imageInvalid,
+    limit: copy.imageLimit,
+  }[warning];
 }

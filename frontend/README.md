@@ -18,6 +18,11 @@ building or running Vite, for example:
 VITE_API_BASE_URL=https://api.example.org npm run build
 ```
 
+`frontend/.env.example` is a committed template for the API origin; copy it to
+a local `.env.local` and replace the example origin. Only public frontend
+configuration belongs in `VITE_*` variables. Never put provider credentials in
+the browser bundle.
+
 Run the production build and focused frontend tests with `npm run build` and
 `npm test`.
 

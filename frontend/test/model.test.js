@@ -15,6 +15,7 @@ import {
   validCitationNumbers,
 } from "../src/model.js";
 import { apiUrl, createInactivityTimer, decodeSSEFrame, splitSSEFrames } from "../src/api.js";
+import { imageStatusWarning } from "../src/i18n.js";
 import { scrollBehaviorForMotion } from "../src/motion.js";
 
 test("reduced motion makes scroll changes instant", () => {
@@ -103,6 +104,18 @@ test("citations only link to sources supplied for that answer", () => {
     [...validCitationNumbers("Claim [1], unsupported [8].", [{ n: 1 }])],
     [1],
   );
+});
+
+test("image status warnings distinguish text-only and partial image context", () => {
+  assert.match(
+    imageStatusWarning({ status: "text_only", warning: "missing" }, "en"),
+    /uses textbook text only/,
+  );
+  assert.match(
+    imageStatusWarning({ status: "partial", warning: "limit" }, "mn"),
+    /хэмжээний хязгаараас хэтэрсэн/,
+  );
+  assert.equal(imageStatusWarning({ status: "used" }, "en"), "");
 });
 
 test("SSE frame parser handles JSON payloads and incomplete chunks", () => {
