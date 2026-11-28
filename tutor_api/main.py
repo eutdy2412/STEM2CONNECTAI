@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from contextlib import asynccontextmanager
 from typing import Any, Literal, Union
@@ -16,6 +17,9 @@ from pydantic import BaseModel, Field, validator
 
 from .backend import TutorBackend
 from .data_bootstrap import prepare_external_data
+
+
+logger = logging.getLogger(__name__)
 
 
 class HistoryMessage(BaseModel):
@@ -123,6 +127,7 @@ def create_app(backend: Any | None = None) -> FastAPI:
         try:
             return tutor.catalog()
         except Exception:
+            logger.exception("Could not load textbook catalog")
             return _error("server", "The textbook catalog is temporarily unavailable.", 503)
 
     @app.post("/api/chat")
@@ -133,6 +138,7 @@ def create_app(backend: Any | None = None) -> FastAPI:
         try:
             catalog_data = tutor.catalog()
         except Exception:
+            logger.exception("Could not load textbook catalog for chat")
             return _error("server", "The textbook catalog is temporarily unavailable.", 503)
         subject = _subject_for_request(catalog_data, grade, payload.subject_id)
         if subject is None or subject.get("source_subject") is None or not subject.get("book_id"):

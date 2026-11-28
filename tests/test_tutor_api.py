@@ -238,6 +238,18 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(client.get("/api/catalog").json(), CATALOG)
         self.assertEqual(client.get("/api/health").json(), {"status": "ok"})
 
+    def test_catalog_failure_is_logged_without_leaking_details_to_response(self):
+        client = TestClient(create_app(StubBackend()))
+        with patch.object(
+            StubBackend, "catalog", side_effect=RuntimeError("missing catalog data")
+        ):
+            with self.assertLogs("tutor_api.main", level="ERROR") as logged:
+                response = client.get("/api/catalog")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("missing catalog data", response.text)
+        self.assertTrue(any("missing catalog data" in entry for entry in logged.output))
+
     def test_application_bootstraps_data_only_for_the_real_backend(self):
         with patch("tutor_api.main.prepare_external_data") as prepare:
             with TestClient(create_app()) as client:
