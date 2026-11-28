@@ -1517,6 +1517,8 @@ export default function App() {
             <ul className="legal-list">
               <li>{t.legalCopyright}</li>
               <li>{t.legalRepositoryLicense}</li>
+              <li>{t.legalEducationalUse}</li>
+              <li>{t.legalImageContext}</li>
               <li>{t.legalPermission}</li>
               <li>{t.legalEndorsement}</li>
               <li>{t.legalAccuracy}</li>

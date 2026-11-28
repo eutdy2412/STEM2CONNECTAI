@@ -316,9 +316,14 @@ npm run build --prefix frontend
 
 ## Ethics and limitations
 
-- Use only textbook material with confirmed permission. Permission was confirmed
-  for the current intended hosting and transmission, but this README is not a
-  broader legal determination.
+- The project team reports consulting a lawyer and understands that its limited
+  public-education use is lawful for the intended purpose. This describes the
+  team's understanding, not a blanket legal determination or legal advice.
+- The tutor retrieves question-relevant text chunks rather than returning an
+  entire textbook in an answer. The internal index may contain chunks from the
+  ingested books. Associated page images may be sent to Gemini as stored; the
+  current app does not crop question regions from page images.
+- Textbook content remains the property of its respective rights holders.
 - Do not present retrieved passages or generated answers as guaranteed
   authoritative.
 - AI answers can be wrong, incomplete, or poorly matched to the question.
