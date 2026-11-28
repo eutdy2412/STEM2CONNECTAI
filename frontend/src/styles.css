@@ -1102,6 +1102,18 @@ textarea:disabled {
   margin: 0 auto 8px;
 }
 
+.answer-mode-field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.answer-mode-label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 .answer-mode-control {
   display: inline-flex;
   flex: none;
@@ -1131,6 +1143,12 @@ textarea:disabled {
 
 .answer-mode-control button:disabled {
   opacity: 0.65;
+}
+
+.answer-mode-field.tour-highlight .answer-mode-control button[aria-pressed="true"] {
+  color: var(--on-primary);
+  background: var(--primary);
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--primary);
 }
 
 .source-limit-control {
@@ -1550,16 +1568,28 @@ textarea:disabled {
 
 .tour-highlight:not(.sources-panel) {
   z-index: 9;
-  outline: 2px solid var(--primary);
-  outline-offset: 3px;
+  outline: 3px solid var(--primary);
+  outline-offset: 4px;
   border-radius: 9px;
-  box-shadow: 0 0 0 6px var(--primary-tint);
+  box-shadow: 0 0 0 8px var(--primary-tint);
 }
 
 .sources-panel.tour-highlight {
   z-index: 9;
-  outline: 2px solid var(--primary);
-  outline-offset: -2px;
+  outline: 3px solid var(--primary);
+  outline-offset: -3px;
+  box-shadow: 0 0 0 5px var(--primary-tint);
+}
+
+.tutorial-mode-name {
+  display: inline-block;
+  padding: 1px 6px;
+  color: var(--primary);
+  background: var(--primary-tint);
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+  border-radius: 6px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .guide-menu-button {
@@ -2018,6 +2048,13 @@ textarea:disabled {
     align-items: flex-start;
     gap: 8px;
     margin-bottom: 7px;
+  }
+
+  .answer-mode-field {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
   }
 
   .answer-mode-control {

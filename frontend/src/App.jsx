@@ -1303,26 +1303,27 @@ export default function App() {
               : null}
             <div className="answer-controls">
               <div
-                className={`answer-mode-control ${tutorialOpen && tutorialStep === 1 ? "tour-highlight" : ""}`}
-                role="group"
-                aria-label={t.answerMode}
+                className={`answer-mode-field ${tutorialOpen && tutorialStep === 1 ? "tour-highlight" : ""}`}
               >
-                <button
-                  type="button"
-                  aria-pressed={answerMode === "textbook"}
-                  disabled={activeQuestionSettingsDisabled}
-                  onClick={() => setAnswerMode("textbook")}
-                >
-                  {t.textbookMode}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={answerMode === "general"}
-                  disabled={activeQuestionSettingsDisabled}
-                  onClick={() => setAnswerMode("general")}
-                >
-                  {t.generalMode}
-                </button>
+                <span className="answer-mode-label" id="answer-mode-label">{t.answerMode}</span>
+                <div className="answer-mode-control" role="group" aria-labelledby="answer-mode-label">
+                  <button
+                    type="button"
+                    aria-pressed={answerMode === "textbook"}
+                    disabled={activeQuestionSettingsDisabled}
+                    onClick={() => setAnswerMode("textbook")}
+                  >
+                    {t.textbookMode}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={answerMode === "general"}
+                    disabled={activeQuestionSettingsDisabled}
+                    onClick={() => setAnswerMode("general")}
+                  >
+                    {t.generalMode}
+                  </button>
+                </div>
               </div>
               <label
                 className={`source-limit-control ${tutorialOpen && tutorialStep === 2 ? "tour-highlight" : ""}`}
@@ -1566,12 +1567,30 @@ function activeSubjectName(subjectId, subjects, language, t) {
 function TutorialCard({ t, stepIndex, onBack, onNext, onDismiss }) {
   const steps = [
     [t.tutorialGradeTitle, t.tutorialGradeBody],
-    [t.tutorialModeTitle, t.tutorialModeBody],
-    [t.tutorialSourcesTitle, t.tutorialSourcesBody],
+    [t.tutorialModeTitle, ""],
+    [t.tutorialSourcesTitle, ""],
     [t.tutorialQuestionTitle, t.tutorialQuestionBody],
     [t.tutorialCitationsTitle, t.tutorialCitationsBody],
   ];
   const [stepTitle, stepBody] = steps[stepIndex] ?? steps[0];
+  const stepDescription = stepIndex === 1
+    ? (
+      <>
+        <span className="tutorial-mode-name">{t.textbookMode}</span>
+        {t.tutorialTextbookModeBody}{" "}
+        <span className="tutorial-mode-name">{t.generalMode}</span>
+        {t.tutorialGeneralModeBody}
+      </>
+    )
+    : stepIndex === 2
+      ? (
+        <>
+          {t.tutorialSourcesPrefix}
+          <span className="tutorial-mode-name">{t.textbookMode}</span>
+          {t.tutorialSourcesSuffix}
+        </>
+      )
+      : stepBody;
   return (
     <section className="tutorial-card" aria-labelledby="tutorial-title">
       <div className="tutorial-heading">
@@ -1582,7 +1601,7 @@ function TutorialCard({ t, stepIndex, onBack, onNext, onDismiss }) {
         <button type="button" className="text-button" onClick={onDismiss}>{t.skipTutorial}</button>
       </div>
       <h3 className="tutorial-step-title">{stepTitle}</h3>
-      <p id="tutorial-step-description" aria-live="polite" aria-atomic="true">{stepBody}</p>
+      <p id="tutorial-step-description" aria-live="polite" aria-atomic="true">{stepDescription}</p>
       <div className="tutorial-actions">
         <button type="button" className="cancel-button" disabled={stepIndex === 0} onClick={onBack}>
           {t.tutorialBack}
