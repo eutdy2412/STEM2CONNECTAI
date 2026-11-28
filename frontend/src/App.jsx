@@ -21,6 +21,7 @@ import {
 } from "./model.js";
 
 const EMPTY_CATALOG = { grades: [] };
+const SOURCE_LIMIT_OPTIONS = [3, 5, 8, 10, 13, 15];
 const AnswerRenderer = lazy(() => import("./AnswerRenderer.jsx"));
 
 function initialState() {
@@ -1287,25 +1288,20 @@ export default function App() {
                   {t.generalMode}
                 </button>
               </div>
-              {answerMode === "textbook" ? (
-                <label className="source-limit-control" htmlFor="source-limit">
-                  <span>{t.sourceCountLabel}</span>
-                  <input
-                    id="source-limit"
-                    type="range"
-                    min="3"
-                    max="15"
-                    step="1"
-                    value={sourceLimit}
-                    disabled={activeQuestionSettingsDisabled}
-                    onChange={(event) => setSourceLimit(Number(event.target.value))}
-                    aria-valuetext={t.sourceCount(sourceLimit)}
-                  />
-                  <output htmlFor="source-limit">{sourceLimit}</output>
-                </label>
-              ) : (
-                <p className="general-mode-note">{t.generalModeNote}</p>
-              )}
+              <label className="source-limit-control" htmlFor="source-limit">
+                <span>{t.sourceCountLabel}</span>
+                <select
+                  id="source-limit"
+                  value={sourceLimit}
+                  disabled={activeQuestionSettingsDisabled || answerMode === "general"}
+                  onChange={(event) => setSourceLimit(Number(event.target.value))}
+                >
+                  {SOURCE_LIMIT_OPTIONS.map((count) => (
+                    <option key={count} value={count}>{t.sourceCount(count)}</option>
+                  ))}
+                </select>
+              </label>
+              {answerMode === "general" && <p className="general-mode-note">{t.generalModeNote}</p>}
             </div>
             <form className="composer" onSubmit={submitDraft}>
               <label className="visually-hidden" htmlFor="composer">{questionPlaceholder}</label>

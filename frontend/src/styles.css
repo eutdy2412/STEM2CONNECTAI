@@ -1132,27 +1132,24 @@ textarea:disabled {
 }
 
 .source-limit-control {
-  display: grid;
+  display: flex;
   min-width: 230px;
   flex: 1 1 250px;
-  grid-template-columns: auto minmax(70px, 1fr) auto;
   align-items: center;
   gap: 8px;
   color: var(--text-muted);
   font-size: 12px;
 }
 
-.source-limit-control input {
-  width: 100%;
-  margin: 0;
-  accent-color: var(--primary);
-}
-
-.source-limit-control output {
-  min-width: 22px;
+.source-limit-control select {
+  min-width: 135px;
+  min-height: 40px;
+  padding: 0 28px 0 10px;
   color: var(--text);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
 }
 
 .general-mode-note {
@@ -1989,7 +1986,12 @@ textarea:disabled {
   .source-limit-control {
     min-width: 0;
     flex-basis: 100%;
-    min-height: 36px;
+    min-height: 44px;
+    justify-content: space-between;
+  }
+
+  .source-limit-control select {
+    width: min(55%, 190px);
   }
 
   .general-mode-note {

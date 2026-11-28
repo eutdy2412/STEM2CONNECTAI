@@ -31,12 +31,12 @@ The browser-facing React app streams status and answer updates from FastAPI.
 Sources show the retrieved excerpt and Medle reader page labels when available.
 
 For each question, learners can choose **Textbook** mode or **General** mode.
-Textbook mode searches the selected book and lets the learner request 3–15
-source results (default: 5); General mode does not search the book or provide
-textbook citations and does not require a grade or subject selection. A short,
-skippable first-use guide can be reopened with **How to use**. Source cards can
-open the associated Medle book reader; the link is book-level, not a guaranteed
-deep link to the cited page.
+Textbook mode searches the selected book and lets the learner choose 3, 5, 8,
+10, 13, or 15 source results (default: 5); General mode does not search the book
+or provide textbook citations and does not require a grade or subject selection.
+A short, skippable first-use guide can be reopened with **How to use**. Source
+cards can open the associated Medle book reader; this is a book-level link, not
+a guaranteed deep link to the cited page.
 
 The catalog contains 12 selected books: six subjects for grade 10 and six
 subjects for grade 11. This is selected coverage, not a complete catalog.
