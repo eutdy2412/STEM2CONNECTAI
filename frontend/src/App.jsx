@@ -123,6 +123,7 @@ export default function App() {
   const [historyCollapsed, setHistoryCollapsed] = useState(saved.historyCollapsed);
   const [tutorialCompleted, setTutorialCompleted] = useState(saved.tutorialCompleted);
   const [tutorialOpen, setTutorialOpen] = useState(!saved.tutorialCompleted);
+  const [tutorialStep, setTutorialStep] = useState(0);
   const [catalog, setCatalog] = useState(EMPTY_CATALOG);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState(false);
@@ -139,6 +140,7 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [online, setOnline] = useState(globalThis.navigator?.onLine !== false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
   const [deleteTargetChat, setDeleteTargetChat] = useState(null);
   const [messageMenu, setMessageMenu] = useState("");
   const [renamingChatId, setRenamingChatId] = useState("");
@@ -153,6 +155,7 @@ export default function App() {
   const storageWarningShown = useRef(false);
   const drawerRef = useRef(null);
   const drawerTriggerRef = useRef(null);
+  const legalTriggerRef = useRef(null);
   const deleteTriggerRef = useRef(null);
   const deleteWasOpen = useRef(false);
   const sourceTriggerRef = useRef(null);
@@ -321,7 +324,7 @@ export default function App() {
 
   useEffect(() => {
     const mobileSourcesOpen = sourcesOpen && window.matchMedia("(max-width: 767px)").matches;
-    if (!drawerOpen && !aboutOpen && !deleteTargetChat && !mobileSourcesOpen) return undefined;
+    if (!drawerOpen && !aboutOpen && !legalOpen && !deleteTargetChat && !mobileSourcesOpen) return undefined;
     const wasDeleteOpen = deleteWasOpen.current;
     deleteWasOpen.current = Boolean(deleteTargetChat);
     const container = deleteTargetChat
@@ -330,14 +333,18 @@ export default function App() {
         ? drawerRef.current
         : aboutOpen
           ? document.querySelector(".about-dialog")
-          : sourcePanelRef.current;
+          : legalOpen
+            ? document.querySelector(".legal-dialog")
+            : sourcePanelRef.current;
     const trigger = deleteTargetChat
       ? deleteTriggerRef.current
       : drawerOpen
         ? drawerTriggerRef.current
         : aboutOpen
           ? null
-          : sourceTriggerRef.current;
+          : legalOpen
+            ? legalTriggerRef.current
+            : sourceTriggerRef.current;
     if (!(drawerOpen && wasDeleteOpen && !deleteTargetChat)) {
       container?.querySelector("button, input")?.focus();
     }
@@ -347,6 +354,7 @@ export default function App() {
         event.stopPropagation();
         if (deleteTargetChat) setDeleteTargetChat(null);
         else if (aboutOpen) setAboutOpen(false);
+        else if (legalOpen) setLegalOpen(false);
         else if (drawerOpen) setDrawerOpen(false);
         else if (mobileSourcesOpen) setSourcesOpen(false);
         return;
@@ -370,11 +378,14 @@ export default function App() {
       if (deleteTargetChat) {
         if (trigger?.isConnected) trigger.focus();
         else composerRef.current?.focus();
+      } else if (legalOpen) {
+        if (trigger?.isConnected) trigger.focus();
+        else composerRef.current?.focus();
       } else if ((drawerOpen || (sourcesOpen && window.matchMedia("(max-width: 767px)").matches)) && trigger) {
         trigger.focus();
       }
     };
-  }, [drawerOpen, aboutOpen, deleteTargetChat, sourcesOpen]);
+  }, [drawerOpen, aboutOpen, legalOpen, deleteTargetChat, sourcesOpen]);
 
   useEffect(() => {
     const onGlobalKeyDown = (event) => {
@@ -397,6 +408,7 @@ export default function App() {
           target.closest(".chat-main") &&
           !drawerOpen &&
           !aboutOpen &&
+          !legalOpen &&
           !deleteTargetChat &&
           !mobileSourcesOpen
         ) {
@@ -417,7 +429,7 @@ export default function App() {
         return;
       }
       if (command) return;
-      if (event.key === "/" && !drawerOpen && !aboutOpen) {
+      if (event.key === "/" && !drawerOpen && !aboutOpen && !legalOpen) {
         event.preventDefault();
         composerRef.current?.focus();
       }
@@ -459,7 +471,16 @@ export default function App() {
 
   const closeDrawer = () => setDrawerOpen(false);
 
+  function openLegal(event) {
+    legalTriggerRef.current = event.currentTarget.closest(".history-panel.is-drawer")
+      ? drawerTriggerRef.current
+      : event.currentTarget;
+    setDrawerOpen(false);
+    setLegalOpen(true);
+  }
+
   function openTutorial() {
+    setTutorialStep(0);
     setTutorialOpen(true);
     setMobileMoreOpen(false);
     messagesRef.current?.scrollTo({
@@ -468,6 +489,11 @@ export default function App() {
         window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       ),
     });
+  }
+
+  function dismissTutorial() {
+    setTutorialCompleted(true);
+    setTutorialOpen(false);
   }
 
   function startNewChat(grade = currentGrade, subjectId = visibleSubjectId) {
@@ -949,6 +975,7 @@ export default function App() {
             setDrawerOpen(false);
             setAboutOpen(true);
           }}
+          onLegal={openLegal}
           menuId={messageMenu}
           setMenuId={setMessageMenu}
           t={t}
@@ -966,7 +993,7 @@ export default function App() {
             >
               <Icon name="menu" />
             </button>
-            <div className="selectors">
+            <div className={`selectors ${tutorialOpen && tutorialStep === 0 ? "tour-highlight" : ""}`}>
               <label className="visually-hidden" htmlFor="grade-select">{t.selectGrade}</label>
               <select
                 id="grade-select"
@@ -1008,7 +1035,12 @@ export default function App() {
             </div>
             <div className="topbar-actions">
               {!sourcesOpen && (
-                <button ref={sourceTriggerRef} className="text-button source-toggle" type="button" onClick={() => setSourcesOpen(true)}>
+                <button
+                  ref={sourceTriggerRef}
+                  className={`text-button source-toggle ${tutorialOpen && tutorialStep === 4 ? "tour-highlight" : ""}`}
+                  type="button"
+                  onClick={() => setSourcesOpen(true)}
+                >
                   <Icon name="book" size={18} />
                   {t.sourcesCount(selectedSources.length)}
                 </button>
@@ -1096,10 +1128,10 @@ export default function App() {
               <div className="message-column">
                 <TutorialCard
                   t={t}
-                  onDismiss={() => {
-                    setTutorialCompleted(true);
-                    setTutorialOpen(false);
-                  }}
+                  stepIndex={tutorialStep}
+                  onBack={() => setTutorialStep((step) => Math.max(0, step - 1))}
+                  onNext={() => setTutorialStep((step) => Math.min(4, step + 1))}
+                  onDismiss={dismissTutorial}
                 />
               </div>
             )}
@@ -1270,7 +1302,11 @@ export default function App() {
               ? <p className="composer-hint">{t.selectionHint}</p>
               : null}
             <div className="answer-controls">
-              <div className="answer-mode-control" role="group" aria-label={t.answerMode}>
+              <div
+                className={`answer-mode-control ${tutorialOpen && tutorialStep === 1 ? "tour-highlight" : ""}`}
+                role="group"
+                aria-label={t.answerMode}
+              >
                 <button
                   type="button"
                   aria-pressed={answerMode === "textbook"}
@@ -1288,7 +1324,10 @@ export default function App() {
                   {t.generalMode}
                 </button>
               </div>
-              <label className="source-limit-control" htmlFor="source-limit">
+              <label
+                className={`source-limit-control ${tutorialOpen && tutorialStep === 2 ? "tour-highlight" : ""}`}
+                htmlFor="source-limit"
+              >
                 <span>{t.sourceCountLabel}</span>
                 <select
                   id="source-limit"
@@ -1303,7 +1342,10 @@ export default function App() {
               </label>
               {answerMode === "general" && <p className="general-mode-note">{t.generalModeNote}</p>}
             </div>
-            <form className="composer" onSubmit={submitDraft}>
+            <form
+              className={`composer ${tutorialOpen && tutorialStep === 3 ? "tour-highlight" : ""}`}
+              onSubmit={submitDraft}
+            >
               <label className="visually-hidden" htmlFor="composer">{questionPlaceholder}</label>
               <textarea
                 id="composer"
@@ -1348,6 +1390,7 @@ export default function App() {
         </main>
 
         <SourcesPanel
+          highlighted={tutorialOpen && tutorialStep === 4 && sourcesOpen}
           panelRef={sourcePanelRef}
           isOpen={sourcesOpen}
           onClose={() => setSourcesOpen(false)}
@@ -1404,6 +1447,7 @@ export default function App() {
               setDrawerOpen(false);
               setAboutOpen(true);
             }}
+            onLegal={openLegal}
             menuId={messageMenu}
             setMenuId={setMessageMenu}
             t={t}
@@ -1452,6 +1496,37 @@ export default function App() {
         </div>
       )}
 
+      {legalOpen && (
+        <div className="dialog-layer" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setLegalOpen(false);
+        }}>
+          <section
+            className="legal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="legal-title"
+            aria-describedby="legal-intro"
+          >
+            <div className="dialog-heading">
+              <h2 id="legal-title">{t.legalTitle}</h2>
+              <button type="button" className="icon-button" aria-label={t.close} onClick={() => setLegalOpen(false)}>
+                <Icon name="close" />
+              </button>
+            </div>
+            <p id="legal-intro">{t.legalIntro}</p>
+            <ul className="legal-list">
+              <li>{t.legalCopyright}</li>
+              <li>{t.legalRepositoryLicense}</li>
+              <li>{t.legalPermission}</li>
+              <li>{t.legalEndorsement}</li>
+              <li>{t.legalAccuracy}</li>
+              <li>{t.legalData}</li>
+            </ul>
+            <button className="primary-button" type="button" onClick={() => setLegalOpen(false)}>{t.close}</button>
+          </section>
+        </div>
+      )}
+
       {toast && (
         <div
           className="toast"
@@ -1486,20 +1561,36 @@ function activeSubjectName(subjectId, subjects, language, t) {
   return subjects.find((subject) => subject.subject_id === subjectId)?.name?.[language] ?? t.selectSubject;
 }
 
-function TutorialCard({ t, onDismiss }) {
+function TutorialCard({ t, stepIndex, onBack, onNext, onDismiss }) {
+  const steps = [
+    [t.tutorialGradeTitle, t.tutorialGradeBody],
+    [t.tutorialModeTitle, t.tutorialModeBody],
+    [t.tutorialSourcesTitle, t.tutorialSourcesBody],
+    [t.tutorialQuestionTitle, t.tutorialQuestionBody],
+    [t.tutorialCitationsTitle, t.tutorialCitationsBody],
+  ];
+  const [stepTitle, stepBody] = steps[stepIndex] ?? steps[0];
   return (
     <section className="tutorial-card" aria-labelledby="tutorial-title">
       <div className="tutorial-heading">
-        <h2 id="tutorial-title">{t.tutorialTitle}</h2>
+        <div>
+          <h2 id="tutorial-title">{t.tutorialTitle}</h2>
+          <p className="tutorial-progress">{t.tutorialProgress(stepIndex + 1, steps.length)}</p>
+        </div>
         <button type="button" className="text-button" onClick={onDismiss}>{t.skipTutorial}</button>
       </div>
-      <p>{t.tutorialIntro}</p>
-      <ol>
-        <li>{t.tutorialStepMode}</li>
-        <li>{t.tutorialStepSources}</li>
-        <li>{t.tutorialStepCitations}</li>
-      </ol>
-      <button type="button" className="primary-button" onClick={onDismiss}>{t.tutorialDone}</button>
+      <h3 className="tutorial-step-title">{stepTitle}</h3>
+      <p id="tutorial-step-description" aria-live="polite" aria-atomic="true">{stepBody}</p>
+      <div className="tutorial-actions">
+        <button type="button" className="cancel-button" disabled={stepIndex === 0} onClick={onBack}>
+          {t.tutorialBack}
+        </button>
+        {stepIndex === steps.length - 1 ? (
+          <button type="button" className="primary-button" onClick={onDismiss}>{t.tutorialDone}</button>
+        ) : (
+          <button type="button" className="primary-button" onClick={onNext}>{t.tutorialNext}</button>
+        )}
+      </div>
     </section>
   );
 }
@@ -1545,6 +1636,7 @@ function HistoryPanel({
   onDelete,
   onCollapse,
   onAbout,
+  onLegal,
   menuId,
   setMenuId,
   t,
@@ -1672,7 +1764,24 @@ function HistoryPanel({
         )}
       </div>
       <div className="history-footer">
-        <button type="button" className="about-link" onClick={onAbout}>{!collapsed || drawer ? t.about : <span className="visually-hidden">{t.about}</span>}</button>
+        <button
+          type="button"
+          className="about-link"
+          aria-label={t.about}
+          title={t.about}
+          onClick={onAbout}
+        >
+          {!collapsed || drawer ? t.about : <span className="visually-hidden">{t.about}</span>}
+        </button>
+        <button
+          type="button"
+          className="about-link legal-link"
+          aria-label={t.legalTitle}
+          title={t.legalTitle}
+          onClick={onLegal}
+        >
+          {!collapsed || drawer ? t.legalLink : <span className="visually-hidden">{t.legalLink}</span>}
+        </button>
       </div>
     </nav>
   );
@@ -1685,6 +1794,7 @@ function findSubjectName(catalog, grade, subjectId, language) {
 }
 
 function SourcesPanel({
+  highlighted = false,
   panelRef,
   isOpen,
   onClose,
@@ -1719,7 +1829,7 @@ function SourcesPanel({
   return (
     <aside
       ref={panelRef}
-      className={`sources-panel ${isOpen ? "is-open" : ""}`}
+      className={`sources-panel ${isOpen ? "is-open" : ""} ${highlighted ? "tour-highlight" : ""}`}
       aria-label={t.sources}
       role={isMobile ? "dialog" : "complementary"}
       aria-modal={isMobile ? "true" : undefined}

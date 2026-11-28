@@ -36,7 +36,9 @@ Textbook mode searches the selected book and lets the learner choose 3, 5, 8,
 or provide textbook citations and does not require a grade or subject selection.
 A short, skippable first-use guide can be reopened with **How to use**. Source
 cards can open the associated Medle book reader; this is a book-level link, not
-a guaranteed deep link to the cited page.
+a guaranteed deep link to the cited page. **Legal & sources** in the sidebar
+summarizes content attribution, the limits of the project's current permission,
+AI answer accuracy, and how chat context is handled.
 
 The catalog contains 12 selected books: six subjects for grade 10 and six
 subjects for grade 11. This is selected coverage, not a complete catalog.

@@ -512,6 +512,8 @@ textarea:disabled {
 
 .history-footer {
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
@@ -1494,6 +1496,8 @@ textarea:disabled {
 }
 
 .tutorial-card {
+  position: relative;
+  z-index: 9;
   margin-bottom: 20px;
   padding: 18px;
   background: var(--bg-subtle);
@@ -1513,23 +1517,49 @@ textarea:disabled {
   font-size: 18px;
 }
 
-.tutorial-card p,
-.tutorial-card li {
+.tutorial-card p {
   color: var(--text-muted);
   font-size: 14px;
   line-height: 1.55;
 }
 
-.tutorial-card ol {
-  display: grid;
-  gap: 7px;
-  margin: 10px 0 12px;
-  padding-left: 22px;
+.tutorial-card .tutorial-progress {
+  margin: 3px 0 0;
+  font-size: 12px;
 }
 
-.tutorial-card .primary-button {
+.tutorial-step-title {
+  margin: 14px 0 6px;
+  font-size: 16px;
+}
+
+.tutorial-card #tutorial-step-description {
   min-height: 44px;
-  margin-left: auto;
+  margin: 0 0 14px;
+}
+
+.tutorial-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.tutorial-actions button {
+  min-height: 44px;
+}
+
+.tour-highlight:not(.sources-panel) {
+  z-index: 9;
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+  border-radius: 9px;
+  box-shadow: 0 0 0 6px var(--primary-tint);
+}
+
+.sources-panel.tour-highlight {
+  z-index: 9;
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .guide-menu-button {
@@ -1624,6 +1654,7 @@ textarea:disabled {
 }
 
 .about-dialog,
+.legal-dialog,
 .confirm-dialog {
   width: min(100%, 440px);
   padding: 20px;
@@ -1632,6 +1663,11 @@ textarea:disabled {
   border: 1px solid var(--border);
   border-radius: 14px;
   box-shadow: var(--shadow);
+}
+
+.legal-dialog {
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
 
 .confirm-dialog h2 {
@@ -1688,13 +1724,23 @@ textarea:disabled {
   font-size: 18px;
 }
 
-.about-dialog p {
+.about-dialog p,
+.legal-dialog p,
+.legal-list {
   color: var(--text-muted);
   font-size: 14px;
   line-height: 1.6;
 }
 
-.about-dialog .primary-button {
+.legal-list {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 20px;
+  padding-left: 22px;
+}
+
+.about-dialog .primary-button,
+.legal-dialog .primary-button {
   min-width: 100px;
   margin: 16px 0 0 auto;
 }
