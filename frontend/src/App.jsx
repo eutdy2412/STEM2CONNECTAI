@@ -22,6 +22,7 @@ import {
 
 const EMPTY_CATALOG = { grades: [] };
 const SOURCE_LIMIT_OPTIONS = [3, 5, 8, 10, 13, 15];
+const TUTORIAL_STEP_COUNT = 8;
 const AnswerRenderer = lazy(() => import("./AnswerRenderer.jsx"));
 
 function initialState() {
@@ -976,6 +977,8 @@ export default function App() {
             setAboutOpen(true);
           }}
           onLegal={openLegal}
+          chatToolsHighlighted={tutorialOpen && tutorialStep === 6}
+          footerHighlighted={tutorialOpen && tutorialStep === 7}
           menuId={messageMenu}
           setMenuId={setMessageMenu}
           t={t}
@@ -986,7 +989,7 @@ export default function App() {
           <header className="topbar">
             <button
               ref={drawerTriggerRef}
-              className="icon-button mobile-history-trigger"
+              className={`icon-button mobile-history-trigger ${tutorialOpen && (tutorialStep === 6 || tutorialStep === 7) ? "tour-highlight" : ""}`}
               type="button"
               aria-label={t.openHistory}
               onClick={() => setDrawerOpen(true)}
@@ -1045,11 +1048,15 @@ export default function App() {
                   {t.sourcesCount(selectedSources.length)}
                 </button>
               )}
-              <div className="language-toggle wide-tool" role="group" aria-label={t.language}>
+              <div
+                className={`language-toggle wide-tool ${tutorialOpen && tutorialStep === 5 ? "tour-highlight" : ""}`}
+                role="group"
+                aria-label={t.language}
+              >
                 <button type="button" aria-label="English" aria-pressed={language === "en"} onClick={() => setLanguage("en")}>EN</button>
                 <button type="button" aria-label="Монгол" aria-pressed={language === "mn"} onClick={() => setLanguage("mn")}>МН</button>
               </div>
-              <div className="theme-control wide-tool">
+              <div className={`theme-control wide-tool ${tutorialOpen && tutorialStep === 5 ? "tour-highlight" : ""}`}>
                 <Icon name={resolvedTheme === "dark" ? "moon" : "sun"} size={17} />
                 <label className="visually-hidden" htmlFor="theme-select">{t.theme}</label>
                 <select id="theme-select" aria-label={`${t.theme}: ${themeLabel}`} value={theme} onChange={(event) => setTheme(event.target.value)}>
@@ -1067,7 +1074,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                className="icon-button mobile-more-button"
+                className={`icon-button mobile-more-button ${tutorialOpen && tutorialStep === 5 && !mobileMoreOpen ? "tour-highlight" : ""}`}
                 aria-label={t.more}
                 aria-expanded={mobileMoreOpen}
                 title={t.more}
@@ -1076,7 +1083,7 @@ export default function App() {
                 <Icon name="more" />
               </button>
               {mobileMoreOpen && (
-                <div className="mobile-tools-menu">
+                <div className={`mobile-tools-menu ${tutorialOpen && tutorialStep === 5 ? "tour-highlight" : ""}`}>
                   <div className="language-toggle" role="group" aria-label={t.language}>
                     <button type="button" aria-label="English" aria-pressed={language === "en"} onClick={() => {
                       setLanguage("en");
@@ -1130,7 +1137,7 @@ export default function App() {
                   t={t}
                   stepIndex={tutorialStep}
                   onBack={() => setTutorialStep((step) => Math.max(0, step - 1))}
-                  onNext={() => setTutorialStep((step) => Math.min(4, step + 1))}
+                  onNext={() => setTutorialStep((step) => Math.min(TUTORIAL_STEP_COUNT - 1, step + 1))}
                   onDismiss={dismissTutorial}
                 />
               </div>
@@ -1449,6 +1456,8 @@ export default function App() {
               setAboutOpen(true);
             }}
             onLegal={openLegal}
+            chatToolsHighlighted={tutorialOpen && tutorialStep === 6}
+            footerHighlighted={tutorialOpen && tutorialStep === 7}
             menuId={messageMenu}
             setMenuId={setMessageMenu}
             t={t}
@@ -1571,6 +1580,9 @@ function TutorialCard({ t, stepIndex, onBack, onNext, onDismiss }) {
     [t.tutorialSourcesTitle, ""],
     [t.tutorialQuestionTitle, t.tutorialQuestionBody],
     [t.tutorialCitationsTitle, t.tutorialCitationsBody],
+    [t.tutorialSettingsTitle, t.tutorialSettingsBody],
+    [t.tutorialHistoryTitle, t.tutorialHistoryBody],
+    [t.tutorialAboutTitle, t.tutorialAboutBody],
   ];
   const [stepTitle, stepBody] = steps[stepIndex] ?? steps[0];
   const stepDescription = stepIndex === 1
@@ -1658,6 +1670,8 @@ function HistoryPanel({
   onCollapse,
   onAbout,
   onLegal,
+  chatToolsHighlighted = false,
+  footerHighlighted = false,
   menuId,
   setMenuId,
   t,
@@ -1691,18 +1705,22 @@ function HistoryPanel({
           <Icon name={drawer ? "close" : "panel"} size={18} />
         </button>
       </div>
-      <button className="new-chat-button" type="button" onClick={onNewChat}>
+      <button
+        className={`new-chat-button ${chatToolsHighlighted ? "tour-highlight" : ""}`}
+        type="button"
+        onClick={onNewChat}
+      >
         <Icon name="plus" size={18} />
         {!collapsed || drawer ? <span>{t.newChat}</span> : null}
       </button>
       {(!collapsed || drawer) && (
-        <div className="history-search">
+        <div className={`history-search ${chatToolsHighlighted ? "tour-highlight" : ""}`}>
           <Icon name="search" size={16} />
           <label className="visually-hidden" htmlFor={drawer ? "history-search-drawer" : "history-search"}>{t.searchChats}</label>
           <input id={drawer ? "history-search-drawer" : "history-search"} value={search} onChange={(event) => onSearch(event.target.value)} placeholder={t.searchChats} />
         </div>
       )}
-      <div className="history-list">
+      <div className={`history-list ${chatToolsHighlighted ? "tour-highlight" : ""}`}>
         {chats.length ? (
           chatGroups.map((group) => (
             <section className="history-group" key={group.key} aria-label={t[group.key]}>
@@ -1784,7 +1802,7 @@ function HistoryPanel({
           <p className="history-empty">{search ? t.noMatches : t.noChats}</p>
         )}
       </div>
-      <div className="history-footer">
+      <div className={`history-footer ${footerHighlighted ? "tour-highlight" : ""}`}>
         <button
           type="button"
           className="about-link"
