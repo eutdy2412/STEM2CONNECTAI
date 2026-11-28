@@ -13,7 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, root_validator, validator
 
 from .backend import TutorBackend
 from .data_bootstrap import prepare_external_data
@@ -29,19 +29,32 @@ class HistoryMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     chat_id: str = Field(min_length=1, max_length=128)
-    grade: Union[int, str]
-    subject_id: str = Field(min_length=1, max_length=128)
+    mode: Literal["textbook", "general"] = "textbook"
+    grade: Union[int, str, None] = None
+    subject_id: Union[str, None] = Field(default=None, min_length=1, max_length=128)
     question: str = Field(min_length=1, max_length=2000)
     history: list[HistoryMessage] = Field(default_factory=list)
     ui_language: Literal["en", "mn"] = "mn"
+    source_limit: int = Field(default=5, ge=3, le=15)
 
     @validator("grade", pre=True)
     def valid_grade(cls, value: Any) -> Any:
+        if value is None:
+            return value
         if isinstance(value, bool) or not isinstance(value, (str, int)):
             raise ValueError("Choose a valid grade.")
         if not str(value).strip():
             raise ValueError("Choose a valid grade.")
         return value
+
+    @root_validator(skip_on_failure=True)
+    def textbook_requires_grade_and_subject(cls, values: dict[str, Any]) -> dict[str, Any]:
+        if values.get("mode", "textbook") == "textbook":
+            if values.get("grade") is None:
+                raise ValueError("Choose a valid grade.")
+            if values.get("subject_id") is None:
+                raise ValueError("Choose a valid subject.")
+        return values
 
     @validator("question")
     def non_blank_question(cls, value: str) -> str:
@@ -111,7 +124,7 @@ def create_app(backend: Any | None = None) -> FastAPI:
     async def validation_error(_request: Request, _error: RequestValidationError) -> JSONResponse:
         return _error_response(
             "invalid",
-            "Enter a question of 1–2,000 characters, choose a catalog grade and subject, and select en or mn.",
+            "Enter a question of 1–2,000 characters, choose valid options for the selected mode, and select en or mn.",
             422,
         )
 
@@ -132,17 +145,19 @@ def create_app(backend: Any | None = None) -> FastAPI:
 
     @app.post("/api/chat")
     async def chat(payload: ChatRequest) -> Any:
-        grade = str(payload.grade).strip()
-        if not grade.isdecimal():
-            return _error("invalid", "Choose a grade available in the catalog.", 400)
-        try:
-            catalog_data = tutor.catalog()
-        except Exception:
-            logger.exception("Could not load textbook catalog for chat")
-            return _error("server", "The textbook catalog is temporarily unavailable.", 503)
-        subject = _subject_for_request(catalog_data, grade, payload.subject_id)
-        if subject is None or subject.get("source_subject") is None or not subject.get("book_id"):
-            return _error("invalid", "Choose a subject available for this grade.", 400)
+        subject = None
+        if payload.mode == "textbook":
+            grade = str(payload.grade).strip()
+            if not grade.isdecimal():
+                return _error("invalid", "Choose a grade available in the catalog.", 400)
+            try:
+                catalog_data = tutor.catalog()
+            except Exception:
+                logger.exception("Could not load textbook catalog for chat")
+                return _error("server", "The textbook catalog is temporarily unavailable.", 503)
+            subject = _subject_for_request(catalog_data, grade, payload.subject_id)
+            if subject is None or subject.get("source_subject") is None or not subject.get("book_id"):
+                return _error("invalid", "Choose a subject available for this grade.", 400)
 
         # The browser may retain an older transcript; only the last ten messages
         # are forwarded to retrieval/generation.

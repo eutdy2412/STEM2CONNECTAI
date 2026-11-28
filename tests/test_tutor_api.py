@@ -317,6 +317,47 @@ class TutorApiTests(unittest.TestCase):
         request, subject = backend.received
         self.assertEqual([item.text for item in request.history], [f"msg {i}" for i in range(2, 12)])
         self.assertEqual(subject["book_id"], "258")
+        self.assertEqual(request.mode, "textbook")
+        self.assertEqual(request.source_limit, 5)
+
+    def test_general_mode_needs_no_catalog_selection_or_catalog_lookup(self):
+        backend = StubBackend()
+        client = TestClient(create_app(backend))
+        missing_selection = {
+            key: value
+            for key, value in REQUEST.items()
+            if key not in {"grade", "subject_id"}
+        }
+        self.assertEqual(client.post("/api/chat", json=missing_selection).status_code, 422)
+        with patch.object(StubBackend, "catalog", side_effect=AssertionError("catalog called")):
+            response = client.post(
+                "/api/chat",
+                json={
+                    "chat_id": "c_general",
+                    "mode": "general",
+                    "question": "Explain gravity.",
+                    "ui_language": "en",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        request, subject = backend.received
+        self.assertEqual(request.mode, "general")
+        self.assertIsNone(request.grade)
+        self.assertIsNone(request.subject_id)
+        self.assertIsNone(subject)
+
+    def test_source_limit_is_bounded(self):
+        client = TestClient(create_app(StubBackend()))
+        for value in (2, 16):
+            with self.subTest(value=value):
+                response = client.post(
+                    "/api/chat",
+                    json={**REQUEST, "source_limit": value},
+                )
+                self.assertEqual(response.status_code, 422)
+        invalid_mode = client.post("/api/chat", json={**REQUEST, "mode": "other"})
+        self.assertEqual(invalid_mode.status_code, 422)
 
     def _real_backend(
         self,
@@ -433,6 +474,20 @@ class TutorApiTests(unittest.TestCase):
             [event["event"] for event in events].index("sources"),
             [event["event"] for event in events].index("delta"),
         )
+
+    def test_source_limit_controls_chroma_result_count(self):
+        collection = FakeCollection()
+        backend, _models, _client = self._real_backend(collection=collection)
+        request = SimpleNamespace(
+            question=REQUEST["question"],
+            grade=REQUEST["grade"],
+            ui_language="en",
+            history=[],
+            source_limit=9,
+        )
+        events = asyncio.run(self._collect_request(backend, request))
+        self.assertEqual(collection.query_args["n_results"], 9)
+        self.assertEqual(events[-1]["data"]["status"], "done")
 
     def test_source_without_indexed_page_stays_unknown_with_medle_page_kind(self):
         collection = FakeCollection(
@@ -663,6 +718,30 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(events[-1]["data"]["status"], "not_found")
         self.assertEqual(events[1]["data"], {"sources": []})
         self.assertIsNone(models.contents)
+
+    def test_general_mode_skips_retrieval_and_streams_uncited_answer(self):
+        backend, models, _client = self._real_backend(answer="Gravity attracts masses [1].")
+        request = SimpleNamespace(
+            question="Explain gravity.",
+            ui_language="mn",
+            history=[],
+            mode="general",
+        )
+        with patch.object(backend, "_collection", side_effect=AssertionError("Chroma used")), patch.object(
+            backend, "_load_source_images", side_effect=AssertionError("images loaded")
+        ):
+            events = asyncio.run(self._collect_request(backend, request))
+
+        self.assertEqual(
+            [event["event"] for event in events],
+            ["status", "sources", "status", "delta", "done"],
+        )
+        self.assertEqual(events[1]["data"], {"sources": []})
+        self.assertEqual(events[3]["data"]["text"], "Gravity attracts masses .")
+        self.assertIsNone(models.embedding_input)
+        self.assertNotIn("[1]", events[3]["data"]["text"])
+        self.assertIn("in Mongolian", models.config.system_instruction)
+        self.assertIn("Do not invent or include textbook citations", models.config.system_instruction)
 
     def test_follow_up_context_is_used_for_retrieval_and_generation(self):
         backend, models, _client = self._real_backend()

@@ -12,6 +12,7 @@ import {
   persistedChatState,
   readSavedState,
   renameActionForKey,
+  safeSourceUrl,
   shortChatTitle,
   sourceCatalogLabel,
   sourcePageLabel,
@@ -34,6 +35,7 @@ function initialState() {
     language: saved?.language ?? "mn",
     theme: saved?.theme ?? "system",
     historyCollapsed: saved?.historyCollapsed ?? false,
+    tutorialCompleted: saved?.tutorialCompleted ?? false,
   };
 }
 
@@ -118,10 +120,14 @@ export default function App() {
   const [language, setLanguage] = useState(saved.language);
   const [theme, setTheme] = useState(saved.theme);
   const [historyCollapsed, setHistoryCollapsed] = useState(saved.historyCollapsed);
+  const [tutorialCompleted, setTutorialCompleted] = useState(saved.tutorialCompleted);
+  const [tutorialOpen, setTutorialOpen] = useState(!saved.tutorialCompleted);
   const [catalog, setCatalog] = useState(EMPTY_CATALOG);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState(false);
   const [draft, setDraft] = useState("");
+  const [answerMode, setAnswerMode] = useState("textbook");
+  const [sourceLimit, setSourceLimit] = useState(5);
   const [search, setSearch] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
@@ -260,6 +266,7 @@ export default function App() {
         language,
         theme,
         historyCollapsed,
+        tutorialCompleted,
         grade: currentGrade,
         subjectId: visibleSubjectId,
       }));
@@ -270,7 +277,7 @@ export default function App() {
         setSrAnnouncement(t.storageUnavailable);
       }
     }
-  }, [chats, activeChatId, language, theme, historyCollapsed, currentGrade, visibleSubjectId, showToast, t.storageUnavailable]);
+  }, [chats, activeChatId, language, theme, historyCollapsed, tutorialCompleted, currentGrade, visibleSubjectId, showToast, t.storageUnavailable]);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -451,6 +458,17 @@ export default function App() {
 
   const closeDrawer = () => setDrawerOpen(false);
 
+  function openTutorial() {
+    setTutorialOpen(true);
+    setMobileMoreOpen(false);
+    messagesRef.current?.scrollTo({
+      top: 0,
+      behavior: scrollBehaviorForMotion(
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      ),
+    });
+  }
+
   function startNewChat(grade = currentGrade, subjectId = visibleSubjectId) {
     if (activeChat && activeChat.messages.length === 0) {
       setSelectedMessageId("");
@@ -534,15 +552,29 @@ export default function App() {
     setSrAnnouncement(t.stopped);
   }
 
-  async function sendQuestion(rawQuestion, { retryMessageId = "" } = {}) {
+  async function sendQuestion(
+    rawQuestion,
+    { retryMessageId = "", mode = answerMode, sourceLimit: requestedSourceLimit = sourceLimit } = {},
+  ) {
     const question = rawQuestion.trim();
-    if (!question || question.length > MAX_QUESTION_LENGTH || !activeChat || !currentGrade || !visibleSubjectId || !online || currentCooldownSeconds > 0 || activeRequest.current) return;
+    const needsBook = mode === "textbook";
+    if (
+      !question ||
+      question.length > MAX_QUESTION_LENGTH ||
+      !activeChat ||
+      (needsBook && (!currentGrade || !visibleSubjectId)) ||
+      !online ||
+      currentCooldownSeconds > 0 ||
+      activeRequest.current
+    ) return;
     const chat = activeChat;
     const messageId = retryMessageId || createId();
     const userMessage = {
       id: createId(),
       role: "user",
       text: question,
+      mode,
+      sourceLimit: requestedSourceLimit,
       createdAt: Date.now(),
     };
     let historyMessages = chat.messages;
@@ -557,13 +589,17 @@ export default function App() {
         error: null,
         imageStatus: null,
         question,
+        mode,
+        sourceLimit: requestedSourceLimit,
       });
     } else {
       const answerMessage = {
         id: messageId,
         role: "assistant",
-        status: "searching",
+        status: mode === "general" ? "writing" : "searching",
         question,
+        mode,
+        sourceLimit: requestedSourceLimit,
         text: "",
         sources: [],
         imageStatus: null,
@@ -578,7 +614,7 @@ export default function App() {
       setDraft("");
     }
     setSelectedMessageId(messageId);
-    setSrAnnouncement(t.started);
+    setSrAnnouncement(mode === "general" ? t.startedGeneral : t.started);
     setRequestPending(true);
     setAtBottom(true);
     requestAnimationFrame(() => messagesRef.current?.scrollTo({ top: messagesRef.current.scrollHeight }));
@@ -607,7 +643,9 @@ export default function App() {
       const data = typeof event.data === "object" && event.data !== null ? event.data : {};
       if (event.event === "status") {
         if (data.stage === "writing" || data.stage === "searching") {
-          patchMessage(chat.id, messageId, { status: data.stage });
+          patchMessage(chat.id, messageId, {
+            status: mode === "general" ? "writing" : data.stage,
+          });
         }
       } else if (event.event === "sources") {
         patchMessage(chat.id, messageId, { sources: Array.isArray(data.sources) ? data.sources : [] });
@@ -669,8 +707,12 @@ export default function App() {
         .slice(-10);
       const response = await postChat({
         chat_id: chat.id,
-        grade: Number.isNaN(Number(currentGrade)) ? currentGrade : Number(currentGrade),
-        subject_id: visibleSubjectId,
+        ...(needsBook ? {
+          grade: Number.isNaN(Number(currentGrade)) ? currentGrade : Number(currentGrade),
+          subject_id: visibleSubjectId,
+          source_limit: requestedSourceLimit,
+        } : {}),
+        mode,
         question,
         history,
         ui_language: language,
@@ -847,7 +889,11 @@ export default function App() {
   function retryMessage(message) {
     const wait = Math.max(0, Math.ceil(((message.error?.retryAt ?? 0) - clock) / 1000));
     if (wait > 0) return;
-    sendQuestion(message.question, { retryMessageId: message.id });
+    sendQuestion(message.question, {
+      retryMessageId: message.id,
+      mode: message.mode ?? "textbook",
+      sourceLimit: message.sourceLimit ?? 5,
+    });
   }
 
   const filteredChats = useMemo(() => {
@@ -866,6 +912,10 @@ export default function App() {
   const selectedBookLabel = selectedSources[0]
     ? sourceCatalogLabel(selectedSources[0], catalog, language)
     : t.app;
+  const canSendWithoutBook = answerMode === "general";
+  const activeQuestionSettingsDisabled = requestPending || !online;
+  const questionPlaceholder = canSendWithoutBook ? t.generalPlaceholder : t.placeholder;
+  const questionDisclaimer = canSendWithoutBook ? t.generalDisclaimer : t.disclaimer;
 
   return (
     <div className={`app-root ${historyCollapsed ? "history-collapsed" : ""}`} data-theme={resolvedTheme}>
@@ -977,6 +1027,13 @@ export default function App() {
               </div>
               <button
                 type="button"
+                className="text-button wide-tool guide-button"
+                onClick={openTutorial}
+              >
+                {t.howToUse}
+              </button>
+              <button
+                type="button"
                 className="icon-button mobile-more-button"
                 aria-label={t.more}
                 aria-expanded={mobileMoreOpen}
@@ -1009,6 +1066,13 @@ export default function App() {
                       <option value="dark">{t.dark}</option>
                     </select>
                   </div>
+                  <button
+                    type="button"
+                    className="text-button guide-menu-button"
+                    onClick={openTutorial}
+                  >
+                    {t.howToUse}
+                  </button>
                 </div>
               )}
             </div>
@@ -1027,13 +1091,31 @@ export default function App() {
                 <button type="button" className="text-button" onClick={() => fetchCatalog()}>{t.retry}</button>
               </div>
             )}
+            {tutorialOpen && (
+              <div className="message-column">
+                <TutorialCard
+                  t={t}
+                  onDismiss={() => {
+                    setTutorialCompleted(true);
+                    setTutorialOpen(false);
+                  }}
+                />
+              </div>
+            )}
             {activeChat?.messages.length ? (
               <div className="message-column">
                 {activeChat.messages.map((message, index) => (
                   message.role === "user" ? (
                     <article className="message user-message" key={message.id}>
                       <span className="visually-hidden">{t.you}: </span>
-                      <p>{message.text}</p>
+                      <div className="user-message-content">
+                        <span className="message-mode">
+                          {message.mode === "general"
+                            ? t.generalMode
+                            : t.textbookModeWithSources(message.sourceLimit ?? 5)}
+                        </span>
+                        <p>{message.text}</p>
+                      </div>
                     </article>
                   ) : (
                     <article
@@ -1049,7 +1131,9 @@ export default function App() {
                         {message.status === "searching" && !message.text && (
                           <div className="status-searching" aria-hidden="true">
                             <span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>
-                            <span>{Date.now() - message.createdAt > 8000 ? t.stillSearching : t.searching}</span>
+                            <span>{message.mode === "general"
+                              ? t.startedGeneral
+                              : Date.now() - message.createdAt > 8000 ? t.stillSearching : t.searching}</span>
                           </div>
                         )}
                         {message.text && (
@@ -1067,7 +1151,9 @@ export default function App() {
                           </div>
                         )}
                         {message.status === "writing" && !message.text && (
-                          <div className="status-writing" role="status">{t.writing}</div>
+                          <div className="status-writing" role="status">
+                            {message.mode === "general" ? t.startedGeneral : t.writing}
+                          </div>
                         )}
                         {imageStatusWarning(message.imageStatus, language) && (
                           <p className="missing-source-warning" role="note">
@@ -1104,7 +1190,7 @@ export default function App() {
                             </div>
                           </div>
                         )}
-                        {message.status === "done" && !message.sources?.length && (
+                        {message.status === "done" && message.mode !== "general" && !message.sources?.length && (
                           <p className="missing-source-warning" role="note">ⓘ {t.noPageWarning}</p>
                         )}
                         {message.sources?.length > 0 && (
@@ -1146,8 +1232,13 @@ export default function App() {
                 t={t}
                 grade={currentGrade}
                 subjectName={activeSubject?.name?.[language]}
-                starterQuestions={starterQuestions}
-                disabled={!currentGrade || !visibleSubjectId || !online || catalogLoading || currentCooldownSeconds > 0}
+                answerMode={answerMode}
+                starterQuestions={canSendWithoutBook ? t.generalStarterQuestions : starterQuestions}
+                disabled={
+                  (!canSendWithoutBook && (!currentGrade || !visibleSubjectId || catalogLoading)) ||
+                  !online ||
+                  currentCooldownSeconds > 0
+                }
                 onChoose={(question) => sendQuestion(question)}
               />
             )}
@@ -1174,15 +1265,56 @@ export default function App() {
           )}
 
           <footer className="composer-wrap">
-            {!currentGrade || !visibleSubjectId ? <p className="composer-hint">{t.selectionHint}</p> : null}
+            {answerMode === "textbook" && (!currentGrade || !visibleSubjectId)
+              ? <p className="composer-hint">{t.selectionHint}</p>
+              : null}
+            <div className="answer-controls">
+              <div className="answer-mode-control" role="group" aria-label={t.answerMode}>
+                <button
+                  type="button"
+                  aria-pressed={answerMode === "textbook"}
+                  disabled={activeQuestionSettingsDisabled}
+                  onClick={() => setAnswerMode("textbook")}
+                >
+                  {t.textbookMode}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={answerMode === "general"}
+                  disabled={activeQuestionSettingsDisabled}
+                  onClick={() => setAnswerMode("general")}
+                >
+                  {t.generalMode}
+                </button>
+              </div>
+              {answerMode === "textbook" ? (
+                <label className="source-limit-control" htmlFor="source-limit">
+                  <span>{t.sourceCountLabel}</span>
+                  <input
+                    id="source-limit"
+                    type="range"
+                    min="3"
+                    max="15"
+                    step="1"
+                    value={sourceLimit}
+                    disabled={activeQuestionSettingsDisabled}
+                    onChange={(event) => setSourceLimit(Number(event.target.value))}
+                    aria-valuetext={t.sourceCount(sourceLimit)}
+                  />
+                  <output htmlFor="source-limit">{sourceLimit}</output>
+                </label>
+              ) : (
+                <p className="general-mode-note">{t.generalModeNote}</p>
+              )}
+            </div>
             <form className="composer" onSubmit={submitDraft}>
-              <label className="visually-hidden" htmlFor="composer">{t.placeholder}</label>
+              <label className="visually-hidden" htmlFor="composer">{questionPlaceholder}</label>
               <textarea
                 id="composer"
                 ref={composerRef}
                 value={draftValue}
                 rows={1}
-                placeholder={t.placeholder}
+                placeholder={questionPlaceholder}
                 disabled={!online}
                 onChange={onComposerInput}
                 onKeyDown={onComposerKeyDown}
@@ -1203,13 +1335,19 @@ export default function App() {
                   type="submit"
                   aria-label={t.send}
                   title={t.send}
-                  disabled={!draftValue.trim() || !currentGrade || !visibleSubjectId || !online || currentCooldownSeconds > 0 || requestPending}
+                  disabled={
+                    !draftValue.trim() ||
+                    (!canSendWithoutBook && (!currentGrade || !visibleSubjectId)) ||
+                    !online ||
+                    currentCooldownSeconds > 0 ||
+                    requestPending
+                  }
                 >
                   <Icon name="send" />
                 </button>
               )}
             </form>
-            <p id="composer-help" className="composer-disclaimer">{t.disclaimer}</p>
+            <p id="composer-help" className="composer-disclaimer">{questionDisclaimer}</p>
           </footer>
         </main>
 
@@ -1352,13 +1490,33 @@ function activeSubjectName(subjectId, subjects, language, t) {
   return subjects.find((subject) => subject.subject_id === subjectId)?.name?.[language] ?? t.selectSubject;
 }
 
-function EmptyState({ t, grade, subjectName, starterQuestions, disabled, onChoose }) {
+function TutorialCard({ t, onDismiss }) {
+  return (
+    <section className="tutorial-card" aria-labelledby="tutorial-title">
+      <div className="tutorial-heading">
+        <h2 id="tutorial-title">{t.tutorialTitle}</h2>
+        <button type="button" className="text-button" onClick={onDismiss}>{t.skipTutorial}</button>
+      </div>
+      <p>{t.tutorialIntro}</p>
+      <ol>
+        <li>{t.tutorialStepMode}</li>
+        <li>{t.tutorialStepSources}</li>
+        <li>{t.tutorialStepCitations}</li>
+      </ol>
+      <button type="button" className="primary-button" onClick={onDismiss}>{t.tutorialDone}</button>
+    </section>
+  );
+}
+
+function EmptyState({ t, grade, subjectName, answerMode, starterQuestions, disabled, onChoose }) {
   return (
     <div className="empty-state">
       <div className="empty-icon" aria-hidden="true"><Icon name="book" size={28} /></div>
       <h2>{t.learnToday}</h2>
       <p className="selection-summary">
-        {grade && subjectName ? `${t.grade(grade)} · ${subjectName}` : t.chooseAbove}
+        {answerMode === "general"
+          ? t.generalChooseHint
+          : grade && subjectName ? `${t.grade(grade)} · ${subjectName}` : t.chooseAbove}
       </p>
       <div className="starter-grid">
         {starterQuestions.slice(0, 4).map((question) => (
@@ -1606,7 +1764,7 @@ function SourcesPanel({
           </div>
         ) : ["searching", "writing"].includes(selectedMessage.status) && !sources.length ? (
           <div className="source-loading" aria-hidden="true">
-            <p>{t.searching}</p>
+            <p>{selectedMessage.mode === "general" ? t.startedGeneral : t.searching}</p>
             <span /><span /><span />
           </div>
         ) : selectedMessage.status === "not_found" ? (
@@ -1614,6 +1772,7 @@ function SourcesPanel({
         ) : sources.length ? (
           sources.map((source) => {
             const label = sourcePageLabel(source, language);
+            const sourceUrl = safeSourceUrl(source.source_url);
             const id = `${selectedMessage.id}-${source.n}`;
             const excerpt = typeof source.excerpt === "string" ? source.excerpt : "";
             const expanded = expandedSources.has(id);
@@ -1629,6 +1788,11 @@ function SourcesPanel({
                 </div>
                 <h3>{label}</h3>
                 <p className="source-book-label">{sourceCatalogLabel(source, catalog, language) || selectedBookLabel}</p>
+                {sourceUrl && (
+                  <a className="source-book-link" href={sourceUrl} target="_blank" rel="noopener noreferrer">
+                    {t.openBookInMedle}
+                  </a>
+                )}
                 {excerpt && (
                   <div className={`source-excerpt ${expanded ? "is-expanded" : ""}`}>
                     <p>{excerpt}</p>
@@ -1642,6 +1806,8 @@ function SourcesPanel({
               </article>
             );
           })
+        ) : selectedMessage.mode === "general" && selectedMessage.status === "done" ? (
+          <div className="source-no-results"><Icon name="book" size={24} /><p>{t.generalNoSources}</p></div>
         ) : selectedMessage.status === "done" ? (
           <div className="source-no-results"><Icon name="book" size={24} /><p>{t.noPageWarning}</p></div>
         ) : (

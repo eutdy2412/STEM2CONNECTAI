@@ -8,6 +8,7 @@ import {
   persistedChatState,
   readSavedState,
   renameActionForKey,
+  safeSourceUrl,
   shortChatTitle,
   sourceCatalogLabel,
   sourcePageLabel,
@@ -51,6 +52,12 @@ test("Medle reader labels distinguish unknown pages and ranges", () => {
     sourcePageLabel({ page_known: true, page: "0" }, "mn"),
     "Хуудас тодорхойгүй",
   );
+});
+
+test("source links only allow absolute HTTPS URLs", () => {
+  assert.equal(safeSourceUrl("https://medle.mn/book/10"), "https://medle.mn/book/10");
+  assert.equal(safeSourceUrl("javascript:alert(1)"), "");
+  assert.equal(safeSourceUrl("//medle.mn/book/10"), "");
 });
 
 test("sources heading safely handles an empty selection and reads its question", () => {
@@ -158,9 +165,11 @@ test("empty chats are omitted from history and persisted state", () => {
     getItem: () => JSON.stringify({
       chats: [empty, older],
       activeChatId: empty.id,
+      tutorialCompleted: true,
     }),
   });
   assert.deepEqual(restored.chats.map((chat) => chat.id), ["older"]);
+  assert.equal(restored.tutorialCompleted, true);
 });
 
 test("renaming trims titles, caps them at 80 characters, and preserves empty names", () => {

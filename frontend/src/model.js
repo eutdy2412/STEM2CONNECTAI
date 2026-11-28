@@ -64,6 +64,16 @@ export function sourcePageLabel(source, language = "en") {
   return source.page_label === expected ? source.page_label : unknown;
 }
 
+export function safeSourceUrl(value) {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
 export function sourceQuestion(message) {
   return typeof message?.question === "string" ? message.question : "";
 }
@@ -158,6 +168,7 @@ export function readSavedState(storage) {
       language: value.language === "en" ? "en" : "mn",
       theme: ["light", "dark", "system"].includes(value.theme) ? value.theme : "system",
       historyCollapsed: Boolean(value.historyCollapsed),
+      tutorialCompleted: Boolean(value.tutorialCompleted),
       grade: value.grade == null ? "" : String(value.grade),
       subjectId: typeof value.subjectId === "string" ? value.subjectId : "",
     };

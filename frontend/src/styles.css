@@ -698,8 +698,22 @@ textarea:disabled {
   margin: 0 0 20px;
 }
 
-.user-message p {
+.user-message-content {
+  display: flex;
   max-width: 80%;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.message-mode {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.user-message p {
+  max-width: 100%;
   margin: 0;
   padding: 12px 15px;
   overflow-wrap: anywhere;
@@ -1077,6 +1091,76 @@ textarea:disabled {
   background: var(--bg);
 }
 
+.answer-controls {
+  display: flex;
+  width: min(100%, 760px);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin: 0 auto 8px;
+}
+
+.answer-mode-control {
+  display: inline-flex;
+  flex: none;
+  gap: 3px;
+  padding: 3px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+.answer-mode-control button {
+  min-height: 38px;
+  padding: 0 11px;
+  color: var(--text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.answer-mode-control button[aria-pressed="true"] {
+  color: var(--primary);
+  background: var(--bg);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+}
+
+.answer-mode-control button:disabled {
+  opacity: 0.65;
+}
+
+.source-limit-control {
+  display: grid;
+  min-width: 230px;
+  flex: 1 1 250px;
+  grid-template-columns: auto minmax(70px, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.source-limit-control input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.source-limit-control output {
+  min-width: 22px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.general-mode-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 .composer {
   position: relative;
   display: flex;
@@ -1395,6 +1479,66 @@ textarea:disabled {
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.4;
+}
+
+.source-book-link {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  margin: -3px 0 9px;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.source-book-link:hover {
+  text-decoration: underline;
+}
+
+.tutorial-card {
+  margin-bottom: 20px;
+  padding: 18px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.tutorial-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tutorial-heading h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.tutorial-card p,
+.tutorial-card li {
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.tutorial-card ol {
+  display: grid;
+  gap: 7px;
+  margin: 10px 0 12px;
+  padding-left: 22px;
+}
+
+.tutorial-card .primary-button {
+  min-height: 44px;
+  margin-left: auto;
+}
+
+.guide-menu-button {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 0 8px;
 }
 
 .source-excerpt {
@@ -1716,6 +1860,10 @@ textarea:disabled {
     gap: 8px;
   }
 
+  .guide-button {
+    display: none;
+  }
+
   .new-chat-button,
   .about-link,
   .text-button,
@@ -1796,7 +1944,7 @@ textarea:disabled {
     height: 24px;
   }
 
-  .user-message p {
+  .user-message-content {
     max-width: 88%;
   }
 
@@ -1821,6 +1969,33 @@ textarea:disabled {
 
   .composer-wrap {
     padding: 6px 10px max(8px, env(safe-area-inset-bottom));
+  }
+
+  .answer-controls {
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 7px;
+  }
+
+  .answer-mode-control {
+    width: 100%;
+  }
+
+  .answer-mode-control button {
+    min-height: 44px;
+    flex: 1;
+  }
+
+  .source-limit-control {
+    min-width: 0;
+    flex-basis: 100%;
+    min-height: 36px;
+  }
+
+  .general-mode-note {
+    min-height: 36px;
+    display: flex;
+    align-items: center;
   }
 
   .composer {
