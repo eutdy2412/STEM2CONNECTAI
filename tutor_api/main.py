@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, validator
 
 from .backend import TutorBackend
-from .data_bootstrap import prepare_r2_data
+from .data_bootstrap import prepare_external_data
 
 
 class HistoryMessage(BaseModel):
@@ -83,7 +83,7 @@ def create_app(backend: Any | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if backend is None:
-            await asyncio.to_thread(prepare_r2_data)
+            await asyncio.to_thread(prepare_external_data)
         yield
 
     app = FastAPI(title="Textbook Tutor API", version="1.0.0", lifespan=lifespan)

@@ -4,7 +4,7 @@ ingestion/data/chunks/
 ingestion/data/chroma/
 ingestion/data/chroma_full_corpus_gemini_embedding_2/
 ingestion/data/chroma_full_corpus_gemini_embedding_2.zip
-.r2-data-ready-*
+.external-data-ready-*
 venv/
 .venv/
 ingestion/data/chapter_embedding_poc/

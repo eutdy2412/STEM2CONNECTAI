@@ -137,19 +137,44 @@ Start command: uvicorn tutor_api.main:app --host 0.0.0.0 --port $PORT
 Health check path: /api/health
 ```
 
-The private R2 bucket must contain these ZIP objects:
+Create a Supabase Free project and a private Storage bucket (do not enable
+public access). Supabase limits Free-plan files to 50 MB, so the larger ZIPs
+must be split before uploading; see [Storage upload
+limits](https://supabase.com/docs/guides/storage/uploads/file-limits). From the
+project root, run:
 
-- `chroma_full_corpus_gemini_embedding_2.zip`
-- `complete_corpus.zip`
-- `Extracted raw files.zip`
+```sh
+.venv/bin/python upload_supabase_data.py
+```
 
-At startup, the API downloads and safely unpacks them into the default Chroma,
-catalog, and image paths. R2 object keys can be overridden with
-`R2_CHROMA_OBJECT_KEY`, `R2_CATALOG_OBJECT_KEY`, and `R2_IMAGES_OBJECT_KEY`.
-On Render, set `R2_DATA_REQUIRED=true` and add `R2_ACCOUNT_ID`,
-`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_NAME` as environment
-variables. Keep the access key and secret out of GitHub and browser code. Local
-development skips this step when R2 is not configured.
+The script uses the existing Chroma ZIP and textbook data directories, creates
+temporary ZIPs for the catalog and images, splits all three into 40 MiB parts,
+uploads them with S3, then writes a small manifest for each archive. The API
+reassembles each archive at startup and checks its SHA-256 digest before
+extracting. The script prompts for the endpoint, region, bucket, and access
+keys; key input is hidden. It does not write credentials to disk. If the source
+directories are elsewhere, pass `--chroma-zip`, `--catalog-dir`, or
+`--images-dir`.
+
+On the project's Storage S3 configuration page, generate S3 access keys and
+copy the endpoint and region. Supabase documents this under
+[S3 authentication](https://supabase.com/docs/guides/storage/s3/authentication).
+The uploader uses the direct storage endpoint and path-style S3 requests.
+
+At startup, the API downloads and safely unpacks the archive parts into the
+default Chroma, catalog, and image paths. Object keys can be overridden with
+`DATA_CHROMA_OBJECT_KEY`, `DATA_CATALOG_OBJECT_KEY`, and `DATA_IMAGES_OBJECT_KEY`.
+On Render, set `DATA_STORAGE_REQUIRED=true` and add
+`DATA_STORAGE_ENDPOINT_URL`, `DATA_STORAGE_REGION`,
+`DATA_STORAGE_ACCESS_KEY_ID`, `DATA_STORAGE_SECRET_ACCESS_KEY`, and
+`DATA_STORAGE_BUCKET_NAME` as environment variables. Supabase S3 access keys
+grant broad access across buckets and bypass Storage RLS, so keep them only in
+Render's server-side environment; never put them in GitHub or browser code.
+Local development skips this step when external storage is not configured.
+Supabase's [Free plan](https://supabase.com/pricing) currently lists 1 GB of
+file storage and 5 GB of egress; the data fits in the storage allowance, but
+repeated Render cold starts use egress. The uploader keeps every part below
+the 50 MB file limit. Free projects may pause after a week of inactivity.
 
 Also set `GEMINI_API_KEY` and `GEMINI_CHAT_MODEL`. After deploying the frontend,
 set `API_CORS_ORIGINS` to its exact HTTPS origin and set the frontend's
