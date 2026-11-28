@@ -2,6 +2,11 @@
 
 Written against: `0e3ef6a`
 
+> **Status note (2026-11-28):** This is a historical implementation design.
+> It remains focused on preserving the existing native Streamlit validation
+> placement and leaves accessible invalid-state semantics under runtime
+> verification.
+
 ## Evidence chain
 
 - Surface: `app.py`, the `question_form` state on the single centered Streamlit page

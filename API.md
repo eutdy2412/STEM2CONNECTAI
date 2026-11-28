@@ -5,19 +5,25 @@ Streamlit `app.py` remains unchanged.
 
 ## Local run
 
-From the project root, configure the server-side Gemini key and a **verified**
-chat model ID, then start the API. The selected model is explicitly set below;
-the backend itself has no model default:
+From the project root, configure the server-side Gemini key and the exact
+chat model ID you have verified for the current provider/API. The backend has
+no chat-model default:
+
+Latest verified suites pass 19 chunk tests and 24 API/UI Python tests. The
+separate frontend suite passes 13 tests and has a passing Vite no-write build.
+These results do not establish live retrieval or answer quality.
 
 ```sh
 export GEMINI_API_KEY="..."
-export GEMINI_CHAT_MODEL=models/gemini-3.5-flash
+export GEMINI_CHAT_MODEL="<officially-verified-chat-model-id>"
 .venv/bin/uvicorn tutor_api.main:app --host 127.0.0.1 --port 8000
 ```
 
-`GEMINI_CHAT_MODEL` is required from the process environment; this command uses
-the user-selected, verified `models/gemini-3.5-flash` model. The API reads the
-existing index metadata and query-embedding format from the Chroma collection.
+`GEMINI_CHAT_MODEL` is required from the process environment. Replace the
+placeholder with an exact chat model ID after verifying it against the
+provider's current model documentation; no chat model ID is currently recorded
+as verified. The API reads the existing index metadata and query-embedding
+format from the Chroma collection.
 Defaults are `ingestion/data/chroma_full_corpus_gemini_embedding_2` and
 `full_corpus_text_chunks_embedding_2`; override with `CHROMA_PERSIST_PATH` and
 `CHROMA_COLLECTION_NAME` if the deployed index uses other names. The catalog
@@ -45,6 +51,13 @@ verified equal to the primary across its six-file tree, including 9,463
 IDs/documents/digests and 3,072-D vectors. The primary was unchanged during the
 sync. The index-repair attempt made no provider calls and no writes. Index
 integrity verification does not establish live retrieval or answer quality.
+
+The full chunk corpus contains 9,522 JSON files: 9,463 text chunks and 59
+image-only chunks referencing 64 images. It has no blank chunk files and no
+image vectors. The repair removed 104 previously generated blank chunks.
+Eleven pages currently use deterministic boundary fallbacks for 220 chunks;
+those boundaries remain separate from model-approved boundaries and need
+semantic review.
 
 ## Routes
 

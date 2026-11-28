@@ -48,6 +48,9 @@ Current verified state:
   unverified.
 - Contract tests exist; the full fake-data UI matrix and real-user demo flow
   remain future validation work.
+- As of 2026-11-28, 19 chunk tests, 24 API/UI Python tests, 13 frontend tests,
+  and the Vite no-write build pass. This verifies code behavior and index
+  integrity, not live RAG quality.
 
 ## Current documentation status
 

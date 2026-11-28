@@ -9,12 +9,14 @@ historical context and do not override these facts.
   image-only; no blank/no-image generated artifacts remain. The image-only
   chunks reference 64 source images; the text-only collection has 0 image
   vectors.
+- The repair removed 104 previously generated blank chunks.
 - Eleven pages use deterministic boundary fallbacks, producing 220 chunks.
   The fallback records preserve the page content and images but are not
   model-approved semantic boundaries.
 - 246 previously generated chunk texts were corrected.
 - Latest verified checks: 19 chunk tests passed; 24 API/UI Python tests
   passed; 13 frontend tests passed; the Vite no-write build passed.
+- `git diff --check` passed for the project changes on 2026-11-28.
 - A Streamlit local UI, a separate React/Vite browser frontend, and a
   FastAPI backend are present. Their code presence does not establish a
   current, quality-validated live tutor flow.
@@ -50,7 +52,8 @@ logic, not replace the user's coding work.
 - Project:
   `/Users/Robot/Desktop/Hackathons/STEM2CONNECTAI`
 - Public repository:
-  `/Users/Robot/Desktop/Hackathons/STEM2CONNECTAI`
+  `eutdy2412/STEM2CONNECTAI`
+- Verified worktree: branch `boundary-ai`, commit `c83428c`
 - Private source data:
   `books timeline/`
 - Original text and page images:
@@ -218,7 +221,7 @@ Before more work:
 - Default embeddings: Gemini Embedding 2 text mode; multimodal embedding is
   opt-in and has not produced vectors.
 - Tutor: FastAPI generation code uses a configured chat-model setting; live
-  model quality is unverified.
+  exact chat model ID and live model quality remain unverified.
 - Voyage is excluded.
 - The chosen models need real Mongolian retrieval and STEM tests.
 
@@ -259,11 +262,11 @@ public release.
 
 ## API setup
 
-One Gemini API key is sufficient for:
+One Gemini API key may be sufficient for:
 
 - Gemini 3.5 Flash-Lite boundary/chunk calls;
 - Gemini Embedding 2 calls;
-- Gemini 3.5 Flash-Lite tutor calls.
+- Tutor calls after the exact chat model ID is verified and set.
 
 Local secrets:
 
@@ -311,7 +314,7 @@ provider's free limits and the project data rules.
 
 ## Cost estimates
 
-Gemini 3.5 Flash-Lite:
+Historical Gemini 3.5 Flash-Lite boundary/chunk pricing:
 
 - $0.30 per million input tokens;
 - $2.50 per million output tokens;
@@ -361,8 +364,9 @@ Complete 12-book estimates:
    model-approved.
 4. Decide whether to connect the separate Streamlit UI adapter, which
    currently remains disconnected.
-5. If image-based retrieval is required, authorize and evaluate a separate
-   multimodal index; the 59 image-only chunks reference 64 source images, but
-   the current text collection has zero image vectors.
+5. Decide separately whether image-based retrieval is needed. A multimodal
+   index is optional: none exists, and it should be authorized and evaluated
+   only if image retrieval is required; the 59 image-only chunks reference 64
+   source images, but the current text collection has zero image vectors.
 6. Confirm the permitted data-sharing scope before any hosting or public
    deployment.

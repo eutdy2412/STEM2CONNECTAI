@@ -15,6 +15,15 @@ the sync. The 59 image-only chunks reference 64 source images, with zero image
 vectors. The Streamlit UI is a separate implementation whose tutor-service
 adapter remains disconnected.
 
+As of 2026-11-28, 24 API/UI Python tests and 13 frontend tests pass, and the
+Vite no-write build passes. These checks do not establish live retrieval,
+source citation, or answer-grounding quality; real end-to-end API calls remain
+pending.
+
+The optional multimodal index does not exist. Image retrieval should be
+considered only after authorization and evaluation; the current text-only
+index has zero image vectors.
+
 Historical runtime audit on 2026-11-26, before the React frontend was implemented. Backend routes and behavior were inspected in `tutor_api/main.py`, `tutor_api/catalog.py`, and `tutor_api/backend.py`, along with `API.md` and the backend API/contract tests. The default local port 8000 was not serving; an isolated API process bound to 127.0.0.1:18765 was used for read-only health/catalog checks, a CORS preflight-origin check, and a chat request that stopped after its first status because no model was configured. No provider API or shared server was used. The first chat status arrived in 0.016 seconds. This historical check does not validate the current full-corpus index or answer quality.
 
 The project metadata override applies: a source page is a **Medle reader page label**, not a verified printed folio. A usable citation needs its Medle label (or `Page unknown`), subject, grade, and exact excerpt. An official book title, edition, or chapter is not required.

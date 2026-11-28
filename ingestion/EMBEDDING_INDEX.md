@@ -99,6 +99,13 @@ IDs/documents/digests and 3,072-D vectors. The primary was unchanged during
 the sync. The index-repair attempt made no provider calls and no writes. The
 primary index integrity check does not establish retrieval or answer quality.
 
+The repaired chunk inventory is 9,522 JSON files: 9,463 text chunks and 59
+image-only chunks referencing 64 source images. It contains no blank chunks
+and no image embeddings. The repair removed 104 blank chunks. Eleven pages use
+deterministic fallbacks for 220 chunks; review those semantic boundaries
+before changing their fallback status. A multimodal index is not needed unless
+image-based retrieval is separately authorized and evaluated.
+
 ## Multimodal usage
 
 Multimodal indexing is deliberately opt-in and should use a new collection and

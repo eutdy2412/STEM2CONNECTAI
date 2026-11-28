@@ -12,8 +12,9 @@
 > `books timeline/Embedded files/chroma_full_corpus_gemini_embedding_2` has
 > been verified equal to the primary across its six-file tree, including
 > 9,463 IDs/documents/digests and 3,072-D vectors; the primary was unchanged
-> during the sync. No multimodal vectors exist. The chunk source has 9,463
-> non-empty text chunks and 59 image-only chunks referencing 64 source images.
+> during the sync. No multimodal vectors exist. The chunk source has 9,522
+> JSON files: 9,463 non-empty text chunks and 59 image-only chunks referencing
+> 64 source images. No blank chunks remain; 104 blanks were removed.
 >
 > The project has a local Streamlit UI (`app.py`/`tutor_app/`), a separate
 > React/Vite browser frontend (`frontend/`), and a FastAPI service

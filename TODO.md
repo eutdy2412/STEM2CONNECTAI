@@ -17,6 +17,11 @@
   React/Vite `frontend/` backed by FastAPI `tutor_api/`.
 - [x] Latest verified checks: 19 chunk tests; 24 API/UI Python tests; 13
   frontend tests; Vite no-write build. All passed.
+- [x] Chunk repair inventory: 9,522 JSON files, 9,463 text chunks, 59
+  image-only chunks, 64 referenced source images, and 104 removed blanks.
+- [x] Eleven deterministic-fallback pages produce 220 chunks; semantic review
+  remains pending and those boundaries are not model-approved.
+- [x] `git diff --check` passed on 2026-11-28.
 
 ### Active
 
@@ -85,7 +90,8 @@
 - [x] Secret handling is implemented through `GEMINI_API_KEY` environment
   configuration and the local/Streamlit secrets helper. The API process uses
   its server environment; there is no Secret Manager integration.
-- [ ] Public GitHub repository for permitted code and data.
+- [x] Public GitHub repository: `eutdy2412/STEM2CONNECTAI`; current branch
+  `boundary-ai`, commit `c83428c`.
 - [ ] Original textbook files kept only on the local device.
 - [ ] Hosted Streamlit deployment only if needed for the demo.
 - [x] No Secret Manager integration is present or required by the current
@@ -145,9 +151,12 @@
   Cloud or local use is selected.
 - [x] Select Gemini 3.5 Flash-Lite for boundaries.
 - [x] Select Gemini Embedding 2 for embeddings.
-- [x] Select Gemini 3.5 Flash-Lite for the tutor.
-- [x] Record that one Gemini API key/billing setup covers all three selected
-  Gemini models.
+- [ ] Verify the exact Gemini tutor chat model ID and select it for FastAPI
+  generation; model selection remains pending, separately from boundary and
+  embedding choices.
+- [x] Record that one Gemini API key/billing setup covers boundary and
+  embedding calls, with tutor coverage subject to the exact verified chat
+  model configuration.
 
 ### Branch review status
 
@@ -270,8 +279,8 @@ The stage test programs are present; the following is their current status:
   establish retrieval or answer quality.
 - [x] Saved `Embedded files` copy synchronized and independently verified
   against the primary collection.
-- [ ] Image-only retrieval requires an explicitly authorized multimodal index;
-  no multimodal vectors currently exist.
+- [ ] Image-only retrieval is optional and would require an explicitly
+  authorized/evaluated multimodal index; no multimodal vectors currently exist.
 - [ ] Run the text-with-related-image retrieval test.
 - [ ] Run the text-with-unrelated-image retrieval test.
 - [x] Use Gemini Embedding 2 and ChromaDB for the current text index.

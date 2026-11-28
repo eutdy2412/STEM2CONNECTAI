@@ -17,6 +17,13 @@ verified equal to the primary across its six-file tree. Current-corpus answer
 quality is not verified; local health/catalog checks and index integrity do
 not establish live provider or retrieval quality.
 
+Verified project checks as of 2026-11-28 include 19 chunk tests, 24 API/UI
+Python tests, 13 frontend tests, a Vite no-write build, and `git diff --check`.
+Real end-to-end retrieval and source/citation/answer-grounding checks remain
+future. The 11 deterministic-fallback pages require semantic review. A
+separate multimodal index is optional, does not exist, and should be created
+only if image retrieval is authorized and evaluated.
+
 ## Must-have MVP
 
 ### Student flow
