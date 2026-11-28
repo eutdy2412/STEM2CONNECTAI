@@ -9,8 +9,10 @@ class TestSaTPageCategories(unittest.TestCase):
     def setUpClass(cls):
         try:
             from wtpsplit import SaT
-        except ImportError:
-            raise
+        except ImportError as error:
+            raise unittest.SkipTest(
+                "wtpsplit is not installed. Install wtpsplit and torch."
+            ) from error
 
         cls.sat = SaT("sat-3l-sm")
         cls.physics_folder = Path(

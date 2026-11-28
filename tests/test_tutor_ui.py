@@ -52,6 +52,8 @@ class TutorUiTests(unittest.TestCase):
                 message = text(language, key).lower()
                 self.assertNotIn("api", message)
                 self.assertNotIn("backend", message)
+        self.assertIn("холбогдоогүй", text(MONGOLIAN, "service_status"))
+        self.assertIn("not connected", text(ENGLISH, "service_status"))
 
     def test_source_card_uses_selected_ui_language(self):
         source = TutorSource(
@@ -104,11 +106,31 @@ class TutorUiTests(unittest.TestCase):
             )
         )
 
+    def test_invalid_questions_block_backend_calls_and_preserve_error_state(self):
+        for question, error_key in (
+            ("   ", "empty_question"),
+            ("x" * 2001, "question_too_long"),
+        ):
+            with self.subTest(error_key=error_key):
+                state = {"messages": [], "ui_language": MONGOLIAN}
+                fake_streamlit = SimpleNamespace(
+                    session_state=state,
+                    spinner=lambda _label: nullcontext(),
+                )
+                with patch.object(app, "st", fake_streamlit):
+                    with patch.object(app, "get_tutor_response") as get_response:
+                        app.submit_question(question, "10", "Физик")
+
+                get_response.assert_not_called()
+                self.assertEqual(state["validation_error"], error_key)
+                self.assertEqual(state["messages"], [])
+
     def test_language_toggle_localizes_controls_and_preserves_selection(self):
         app_test = AppTest.from_file(
             str(Path(__file__).resolve().parents[1] / "app.py")
         ).run()
         self.assertFalse(app_test.exception)
+        self.assertEqual(app_test.radio[0].label, "Хэл / Language")
         self.assertEqual(
             app_test.selectbox[0].options, ["10-р анги", "11-р анги"]
         )
@@ -117,6 +139,13 @@ class TutorUiTests(unittest.TestCase):
             ["Физик", "Хими", "Биологи", "Нийгэм судлал", "Газарзүй", "Монголын түүх"],
         )
         self.assertEqual(len(app_test.selectbox[1].options), 6)
+        self.assertTrue(
+            any("холбогдоогүй" in message.value.lower() for message in app_test.info)
+        )
+        self.assertFalse(app_test.header)
+        self.assertTrue(any("Сайн байна уу!" in item.value for item in app_test.caption))
+        self.assertIn("Заавал", app_test.text_area[0].help)
+        self.assertEqual(app_test.text_area[0].max_chars, 2000)
 
         app_test.selectbox[0].set_value("11")
         app_test.selectbox[1].set_value("Газарзүй")
@@ -129,6 +158,11 @@ class TutorUiTests(unittest.TestCase):
         self.assertEqual(app_test.selectbox[0].value, "11")
         self.assertEqual(app_test.selectbox[1].label, "Subject")
         self.assertEqual(app_test.selectbox[1].value, "Газарзүй")
+        self.assertTrue(
+            any("not connected" in message.value.lower() for message in app_test.info)
+        )
+        self.assertFalse(app_test.header)
+        self.assertIn("Required", app_test.text_area[0].help)
         self.assertEqual(
             app_test.selectbox[1].options,
             [
@@ -144,6 +178,39 @@ class TutorUiTests(unittest.TestCase):
         self.assertEqual(app_test.selectbox[0].value, "11")
         self.assertEqual(app_test.selectbox[1].value, "Газарзүй")
         self.assertEqual(app_test.selectbox[0].options, ["10-р анги", "11-р анги"])
+
+    def test_validation_warning_is_field_adjacent_in_both_languages(self):
+        app_test = AppTest.from_file(
+            str(Path(__file__).resolve().parents[1] / "app.py")
+        ).run()
+
+        app_test.text_area[0].set_value("   ").run()
+        app_test.button[0].click().run()
+
+        self.assertTrue(app_test.warning)
+        self.assertEqual(app_test.warning[-1].value, "Асуултаа бичнэ үү.")
+
+        app_test.radio[0].set_value("English").run()
+        app_test.text_area[0].set_value("x" * 2001).run()
+        app_test.button[0].click().run()
+
+        self.assertTrue(app_test.warning)
+        self.assertEqual(
+            app_test.warning[-1].value,
+            "A question cannot be longer than 2,000 characters.",
+        )
+
+    def test_conversation_heading_appears_after_question_is_submitted(self):
+        app_test = AppTest.from_file(
+            str(Path(__file__).resolve().parents[1] / "app.py")
+        ).run()
+
+        app_test.text_area[0].set_value("Гэрлийн хугарал гэж юу вэ?").run()
+        app_test.button[0].click().run()
+
+        self.assertFalse(app_test.exception)
+        self.assertEqual(app_test.header[0].value, "Суралцах яриа")
+        self.assertEqual(app_test.text_area[0].value, "Гэрлийн хугарал гэж юу вэ?")
 
 
 if __name__ == "__main__":

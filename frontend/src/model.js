@@ -1,0 +1,167 @@
+export const STORAGE_KEY = "textbook-tutor:state:v1";
+export const MAX_QUESTION_LENGTH = 2000;
+
+export function createId() {
+  return globalThis.crypto?.randomUUID?.() ??
+    `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function createChat(grade = "", subjectId = "") {
+  const now = Date.now();
+  return {
+    id: createId(),
+    title: "",
+    grade,
+    subjectId,
+    messages: [],
+    draft: "",
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function nonEmptyChats(chats = []) {
+  return chats.filter((chat) => Array.isArray(chat.messages) && chat.messages.length > 0);
+}
+
+export function persistedChatState(chats, activeChatId) {
+  const savedChats = nonEmptyChats(chats).sort((left, right) => right.updatedAt - left.updatedAt);
+  const savedActiveChatId = savedChats.some((chat) => chat.id === activeChatId)
+    ? activeChatId
+    : savedChats[0]?.id ?? "";
+  return { chats: savedChats, activeChatId: savedActiveChatId };
+}
+
+export function normalizeChatTitle(value, fallback = "") {
+  const title = typeof value === "string" ? value.trim().slice(0, 80) : "";
+  return title || fallback;
+}
+
+export function renameActionForKey(key, isComposing = false) {
+  if (isComposing) return "";
+  if (key === "Enter") return "save";
+  if (key === "Escape") return "cancel";
+  return "";
+}
+
+export function shortChatTitle(question) {
+  const normalized = question.trim().replace(/\s+/g, " ");
+  if (normalized.length <= 40) return normalized;
+  const withinLimit = normalized.slice(0, 40);
+  const lastSpace = withinLimit.lastIndexOf(" ");
+  return `${withinLimit.slice(0, lastSpace > 20 ? lastSpace : 40).trimEnd()}…`;
+}
+
+export function sourcePageLabel(source, language = "en") {
+  const unknown = language === "mn" ? "Хуудас тодорхойгүй" : "Page unknown";
+  if (!source?.page_known || typeof source.page_label !== "string") return unknown;
+  const start = positivePage(source.page);
+  if (!start) return unknown;
+  const end = positivePage(source.page_end);
+  const expected = end && end > start
+    ? `Medle pages ${start}–${end}`
+    : `Medle page ${start}`;
+  return source.page_label === expected ? source.page_label : unknown;
+}
+
+export function sourceQuestion(message) {
+  return typeof message?.question === "string" ? message.question : "";
+}
+
+function positivePage(value) {
+  const number = Number(value);
+  return Number.isInteger(number) && number > 0 ? number : null;
+}
+
+export function sourceCatalogLabel(source, catalog, language = "en") {
+  const grade = String(source?.grade ?? "");
+  const subjectId = source?.book_id == null ? "" : String(source.book_id);
+  for (const gradeEntry of catalog?.grades ?? []) {
+    if (String(gradeEntry.grade) !== grade) continue;
+    const match = (gradeEntry.subjects ?? []).find(
+      (subject) => String(subject.book_id ?? "") === subjectId,
+    );
+    if (match?.name?.[language]) {
+      const gradeName = language === "mn" ? `${grade}-р анги` : `Grade ${grade}`;
+      return `${match.name[language]} · ${gradeName}`;
+    }
+  }
+  const subject = source?.subject || (language === "mn" ? "Сурах бичиг" : "Textbook");
+  const gradeName = language === "mn" ? `${grade}-р анги` : `Grade ${grade}`;
+  return `${subject} · ${gradeName}`;
+}
+
+export function validCitationNumbers(answer, sources = []) {
+  const available = new Set(
+    sources
+      .map((source) => Number(source?.n))
+      .filter((number) => Number.isInteger(number) && number > 0),
+  );
+  const found = new Set();
+  for (const match of answer.matchAll(/\[(\d+)\]/g)) {
+    const number = Number(match[1]);
+    if (available.has(number)) found.add(number);
+  }
+  return found;
+}
+
+export function groupChatsByActivity(chats = [], now = Date.now()) {
+  const currentDate = new Date(now);
+  const currentDay = Date.UTC(
+    currentDate.getFullYear(),
+    currentDate.getMonth(),
+    currentDate.getDate(),
+  );
+  const groups = new Map();
+  for (const chat of chats) {
+    const updated = new Date(chat.updatedAt ?? chat.createdAt ?? 0);
+    const updatedDay = Date.UTC(updated.getFullYear(), updated.getMonth(), updated.getDate());
+    const daysAgo = Math.max(0, Math.floor((currentDay - updatedDay) / 86400000));
+    const key = daysAgo === 0
+      ? "today"
+      : daysAgo === 1
+        ? "yesterday"
+        : daysAgo <= 7
+          ? "previous7Days"
+          : daysAgo <= 30
+            ? "previous30Days"
+            : "older";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(chat);
+  }
+  return [...groups].map(([key, entries]) => ({ key, chats: entries }));
+}
+
+export function readSavedState(storage) {
+  try {
+    const value = JSON.parse((storage ?? globalThis.localStorage).getItem(STORAGE_KEY) ?? "null");
+    if (!value || typeof value !== "object") return null;
+    const chats = Array.isArray(value.chats)
+      ? value.chats.filter((chat) => (
+        chat &&
+        typeof chat.id === "string" &&
+        Array.isArray(chat.messages) &&
+        typeof chat.draft === "string" &&
+        chat.messages.length > 0
+      )).map((chat) => ({
+        ...chat,
+        messages: chat.messages.map((message) => (
+          message?.role === "assistant" && ["searching", "writing"].includes(message.status)
+            ? { ...message, status: "stopped" }
+            : message
+        )),
+      }))
+      : [];
+    return {
+      chats,
+      activeChatId: typeof value.activeChatId === "string" ? value.activeChatId : "",
+      language: value.language === "en" ? "en" : "mn",
+      theme: ["light", "dark", "system"].includes(value.theme) ? value.theme : "system",
+      historyCollapsed: Boolean(value.historyCollapsed),
+      grade: value.grade == null ? "" : String(value.grade),
+      subjectId: typeof value.subjectId === "string" ? value.subjectId : "",
+    };
+  } catch {
+    return null;
+  }
+}

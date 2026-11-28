@@ -56,6 +56,9 @@ def build_sections(original_text, sat_sentences, page_id):
         end_char = group["end_char"]
         sentence = original_text[start_char:end_char]
 
+        if start_char == end_char:
+            continue
+
         if len(sentence) <= MAX_SECTION_CHARS:
             sections.append({
                 "section_id": f"{page_id}_s{section_number:03d}",

@@ -143,9 +143,11 @@ def preserve_sections(original_text, sections):
     for section in sections:
         start = section.get("start_char")
         end = section.get("end_char")
-        if isinstance(start, int) and isinstance(end, int):
-            start = max(0, start)
-            end = min(len(original_text), end)
+        if (
+            isinstance(start, int)
+            and isinstance(end, int)
+            and 0 <= start <= end <= len(original_text)
+        ):
             text = original_text[start:end]
         else:
             text = section.get("text", "")
@@ -159,6 +161,80 @@ def preserve_sections(original_text, sections):
             "overlap_chars": section.get("overlap_chars", 0),
         })
     return preserved
+
+
+def assemble_section_text(sections):
+    sections = list(sections)
+
+    def source_span(section):
+        start = section.get("start_char")
+        end = section.get("end_char")
+        text = section.get("text", "")
+        if (
+            isinstance(start, int)
+            and isinstance(end, int)
+            and 0 <= start <= end
+            and isinstance(text, str)
+            and len(text) == end - start
+        ):
+            return start, end, text
+        return None
+
+    positioned = []
+    fallback = []
+    previous_positioned = None
+    for section in sections:
+        text = section.get("text", "")
+        if not isinstance(text, str):
+            text = ""
+        span = source_span(section)
+        if span is not None:
+            positioned.append(span)
+            previous_positioned = span
+        else:
+            overlap = section.get("overlap_chars", 0)
+            if (
+                previous_positioned is not None
+                and isinstance(overlap, int)
+                and 0 < overlap <= len(text)
+                and overlap <= len(previous_positioned[2])
+                and previous_positioned[2].endswith(text[:overlap])
+            ):
+                start = previous_positioned[1] - overlap
+                span = (start, start + len(text), text)
+                positioned.append(span)
+                previous_positioned = span
+            else:
+                fallback.append((text, overlap))
+                previous_positioned = None
+
+    merged = []
+    for start, end, text in sorted(positioned, key=lambda span: span[0]):
+        if not merged or start > merged[-1][1]:
+            merged.append([start, end, text])
+            continue
+
+        prior_start, prior_end, prior_text = merged[-1]
+        overlap_end = min(prior_end, end)
+        overlap = max(0, overlap_end - start)
+        text_offset = start - prior_start
+        if prior_text[text_offset:text_offset + overlap] != text[:overlap]:
+            raise ValueError("overlapping source spans contain inconsistent text")
+        if end > prior_end:
+            merged[-1][1] = end
+            merged[-1][2] += text[overlap:]
+
+    pieces = [span[2] for span in merged]
+    assembled = "".join(pieces)
+    for text, overlap in fallback:
+        trim = 0
+        if isinstance(overlap, int) and 0 < overlap <= len(text):
+            if assembled.endswith(text[:overlap]):
+                trim = overlap
+        piece = text[trim:]
+        pieces.append(piece)
+        assembled += piece
+    return "".join(pieces)
 
 
 def get_boundary_specs(boundary_document):
@@ -194,12 +270,7 @@ def is_gemini_boundary_document(boundary_document):
 
 
 def build_gemini_specs(boundary_document, boundary_name, sections, page):
-    if boundary_document.get("fallback_used") is True or boundary_document.get(
-        "processing_status"
-    ) == "fallback":
-        raise ValueError(
-            "Fallback boundary output must be reviewed and regenerated before chunking"
-        )
+    """Build text specs and separate image-only specs for unassigned page images."""
     page_id = page_id_from_name(boundary_name)
     section_ids = [section["section_id"] for section in sections]
     section_positions = {section_id: index for index, section_id in enumerate(section_ids)}
@@ -219,6 +290,40 @@ def build_gemini_specs(boundary_document, boundary_name, sections, page):
         end_positions.append(section_positions[section_id])
     if end_positions != sorted(set(end_positions)):
         raise ValueError("boundaries section IDs must be unique and ordered")
+
+    fallback_requested = (
+        boundary_document.get("fallback_used") is True
+        or boundary_document.get("processing_status") == "fallback"
+    )
+    if fallback_requested:
+        expected_keys = {
+            "grade",
+            "subject",
+            "page_index",
+            "processing_status",
+            "fallback_used",
+            "boundaries",
+            "images",
+            "standalone_image_sections",
+            "fallback_reason",
+            "failure",
+        }
+        expected_failure = {
+            "category": "model_output_validation_failed",
+            "failure": "model_output_validation_failed",
+        }
+        if (
+            set(boundary_document) != expected_keys
+            or boundary_document.get("processing_status") != "fallback"
+            or boundary_document.get("fallback_used") is not True
+            or boundary_document.get("fallback_reason")
+            != "model_output_validation_failed"
+            or boundary_document.get("failure") != expected_failure
+            or boundary_document.get("page_index") != (page or {}).get("page_index")
+            or end_ids != section_ids[:-1]
+            or standalone_ids
+        ):
+            raise ValueError("Fallback boundary output is not a validated deterministic fallback")
 
     end_ids = add_char_limit_boundaries(
         section_ids,
@@ -257,6 +362,42 @@ def build_gemini_specs(boundary_document, boundary_name, sections, page):
     gemini_image_paths = {}
     assignments = {}
     image_pattern = re.compile(rf"^{re.escape(page_id)}_i(\d+)$")
+    if fallback_requested:
+        page_index = boundary_document.get("page_index")
+        if not isinstance(page_index, int) or isinstance(page_index, bool):
+            raise ValueError("Fallback boundary output has an invalid page index")
+        if any(
+            not isinstance(image, dict)
+            or set(image) != {"image_id", "section_ids"}
+            for image in boundary_document["images"]
+        ):
+            raise ValueError("Fallback boundary output contains an invalid image record")
+        manifest_ids = (page or {}).get("image_ids")
+        if manifest_ids:
+            if (
+                not isinstance(manifest_ids, list)
+                or len(manifest_ids) != len(known_paths)
+                or any(not isinstance(image_id, str) or not image_id for image_id in manifest_ids)
+                or len(manifest_ids) != len(set(manifest_ids))
+            ):
+                raise ValueError("Fallback source manifest contains invalid image IDs")
+            expected_image_ids = known_ids
+        else:
+            if __package__:
+                from .run_boundaries import _image_items
+            else:
+                from run_boundaries import _image_items
+
+            expected_image_ids = [
+                image["image_id"] for image in _image_items(page or {}, page_index)
+            ]
+        if (
+            [image.get("image_id") for image in boundary_document["images"]]
+            != expected_image_ids
+            or any(image.get("section_ids") != [] for image in boundary_document["images"])
+        ):
+            raise ValueError("Fallback boundary output does not preserve unassigned page images")
+
     for image in boundary_document["images"]:
         if not isinstance(image, dict):
             raise ValueError("images must contain assignment objects")
@@ -272,8 +413,6 @@ def build_gemini_specs(boundary_document, boundary_name, sections, page):
         if image_id in assignments:
             raise ValueError("images contains a duplicate image ID")
         assignments[image_id] = set(assigned_ids)
-        if not assigned_ids:
-            continue
 
         source_index = known_ids.index(image_id) if image_id in known_ids else None
         if source_index is None:
@@ -312,6 +451,18 @@ def build_gemini_specs(boundary_document, boundary_name, sections, page):
                 image_id: gemini_image_paths[image_id]
                 for image_id in assigned_image_ids
             },
+        })
+    for image_id, assigned_ids in assignments.items():
+        if assigned_ids:
+            continue
+        specs.append({
+            "page_id": page_id,
+            "grade": grade,
+            "subject": subject,
+            "page_index": page_index,
+            "section_ids": [],
+            "_assigned_image_ids": [image_id],
+            "_resolved_image_paths": {image_id: gemini_image_paths[image_id]},
         })
     return specs
 
@@ -609,12 +760,15 @@ def assemble_boundary_document(boundary_document, boundary_name,
             "page_end": page_end,
             "page_range": [page_start, page_end],
             "section_ids": section_ids,
-            "text": "".join(section["text"] for section in selected),
+            "text": assemble_section_text(selected),
             "image_ids": image_ids,
             "image_paths": selected_paths,
             "source_url": page_link,
             "source_urls": source_urls,
         }
+        if not chunk["text"] and not chunk["image_ids"] and not chunk["image_paths"]:
+            continue
+
         if len(chunk["text"]) > MAX_CHUNK_CHARS:
             warnings.warn(
                 f"{chunk_id} has {len(chunk['text'])} characters across "

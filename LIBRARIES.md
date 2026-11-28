@@ -1,9 +1,8 @@
 # Libraries Used by This Project
 
 This is an inventory of imports and call sites, not an installation guide.
-No dependency manifest (`requirements.txt`, `pyproject.toml`, `Pipfile`,
-`setup.py`, `setup.cfg`, or similar) was found in the repository, so package
-names below are not accompanied by pinned versions.
+The repository includes `requirements.txt`, which specifies pinned versions
+and version constraints for project packages.
 
 ## 1. Third-party packages used now
 
@@ -12,8 +11,14 @@ names below are not accompanied by pinned versions.
 | `wtpsplit` / `wtpsplit` | [`SaT`](ingestion/stages/make_sections.py): `SaT(MODEL_NAME)`; `sat.split(original_text)` | Sentence segmentation for SaT-filtered text sections. |
 | `requests` / `requests` | [`medle_extractor.py`](Extracting%20the%20files/Runs/medle_extractor.py): `requests.post(...)`, `requests.get(...)`, `Response.raise_for_status()`, `Response.json()`, `Response.content`, `requests.RequestException`. It is also used by the downloader scripts and learning/experimental scripts. | Calls the Medle GraphQL API and downloads textbook images. |
 | `beautifulsoup4` / `bs4` | [`medle_extractor.py`](Extracting%20the%20files/Runs/medle_extractor.py) and experimental download scripts import `BeautifulSoup as bs`. Call sites use `bs(..., "html.parser")`, plus `.find(...)`, `.find_all(...)`, `.get(...)`, and `.text` for HTML parsing. | Parses HTML pages and extracts links/text in the extraction experiments. The maintained Medle extractor currently obtains data through GraphQL rather than BeautifulSoup. |
-| `streamlit` / `streamlit` | [`gemini_secrets.py`](ingestion/stages/gemini_secrets.py) dynamically loads it with `importlib.import_module("streamlit")`; if available, `_read_streamlit_secret()` calls `st.secrets.get("GEMINI_API_KEY")`. | Optional secret lookup for a local or hosted Streamlit environment. This is **not** a Streamlit app entry point or currently implemented UI. |
+| `streamlit` / `streamlit` | [`app.py`](app.py) and `tutor_app/` implement the local Streamlit tutor UI; [`gemini_secrets.py`](ingestion/stages/gemini_secrets.py) also optionally reads `st.secrets.get("GEMINI_API_KEY")`. | Streamlit UI plus optional server-side secret lookup. This UI is separate from the React/Vite browser frontend and FastAPI API. |
 | `tomli` / `tomli` | [`gemini_secrets.py`](ingestion/stages/gemini_secrets.py) uses `importlib.import_module("tomli")` only if Python's stdlib `tomllib` is unavailable. | Optional TOML fallback for reading the secrets file on older Python versions. |
+| `google-genai` / `google.genai` | [`embed_store.py`](ingestion/stages/embed_store.py): `genai.Client(...)`, `client.models.embed_content(...)`, and `types.Part.from_bytes(...)`, imported lazily at runtime. | Pinned dependency for explicitly configured text and multimodal Gemini embeddings. |
+| `chromadb` / `chromadb` | [`embed_store.py`](ingestion/stages/embed_store.py): `PersistentClient`, `get_or_create_collection`, and `upsert`, imported lazily at runtime. | Pinned dependency for persistent local embedding storage. |
+| `Pillow` / `PIL` | [`embed_store.py`](ingestion/stages/embed_store.py): `Image.open(...)`, imported lazily for multimodal image validation. | Pinned dependency used to verify and fully decode local PNG/JPEG images before embedding. |
+| `fastapi` / `fastapi` | [`tutor_api/main.py`](tutor_api/main.py): `FastAPI`, request/response, CORS, and streaming response APIs. | Browser-facing tutor API implementation. Code presence does not establish a current index or live answer quality. |
+| `uvicorn` / `uvicorn` | Used to run `tutor_api.main:app` as an ASGI server. | Local API server runtime. |
+| `pydantic` / `pydantic` | [`tutor_api/main.py`](tutor_api/main.py): `BaseModel`, `Field`, and request validation. | Request-schema validation used by FastAPI. |
 
 ### Gemini and Streamlit distinction
 
@@ -23,11 +28,10 @@ names below are not accompanied by pinned versions.
   `base64` for inline images, and sends an HTTP `POST` with
   `urllib.request.Request` and `urllib.request.urlopen` to the Gemini
   Generative Language interactions endpoint.
-- Streamlit currently provides only a secret lookup fallback in
-  [`gemini_secrets.py`](ingestion/stages/gemini_secrets.py). There is no
-  Streamlit app entry point or tutor interface in the source inventory.
-  Streamlit is therefore future UI infrastructure, not a library used to run
-  the existing ingestion stages.
+- Streamlit provides the local UI in `app.py`/`tutor_app/` and an optional
+  secret lookup through `gemini_secrets.py`. A separate React/Vite app in
+  `frontend/` calls the FastAPI service in `tutor_api/`; neither frontend is
+  proof of live retrieval quality.
 
 ## 2. Python standard library in the active ingestion pipeline
 
@@ -56,17 +60,16 @@ These modules ship with Python and need no pip install.
 
 | Package | Status | Intended role from project docs |
 |---|---|---|
-| `groq` | Not imported by the active source; no Groq call currently found. | Planned/alternative boundary-model vision calls and JSON Schema response handling. Older TODO/HANDOFF text mentions a Groq branch, while [`detect_boundaries.py`](ingestion/stages/detect_boundaries.py) now uses Gemini over stdlib HTTP. |
-| `google-genai` | Not imported or used. | Planned client library for Gemini Embedding 2 multimodal vectors. |
-| `chromadb` | Not imported or used. | Planned persistent local vector storage. [`plan.md`](plan.md) mentions `PersistentClient`, but no project call to that API exists yet. |
-| Streamlit UI package | Secret lookup is active as described above; an application UI is unimplemented. | Future local/hosted tutor interface, documented in [`FRONTEND_PLAN.md`](FRONTEND_PLAN.md). |
+| `groq` | Not imported by the active source; no Groq call currently found. | Historical proposal only; [`detect_boundaries.py`](ingestion/stages/detect_boundaries.py) uses Gemini over standard-library HTTP. |
+| React/Vite | Used by `frontend/` with React, Vite, and related frontend packages in `frontend/package.json`. | Separate browser UI for the FastAPI service; it is not the Streamlit app. |
 | OCR packages | No OCR package is identified or implemented. | Project plans explicitly say to preserve image-only pages and not to run OCR, captioning, or image extraction. There is no import or call for an OCR package such as Tesseract or EasyOCR. |
 
 ## Scope and uncertainty
 
 - The package status is based on repository-wide Python imports and call sites,
   plus the project Markdown plans.
-- `wtpsplit` is active, even though older handoff text also describes it as a
-  library dependency. The handoff/TODO wording for Groq is inconsistent with
-  the current Gemini HTTP implementation; the Gemini implementation is the
-  source of truth for current behavior.
+- `wtpsplit` is active. The current boundary implementation uses Gemini over
+  standard-library HTTP, not Groq. The primary full-corpus text collection is
+  integrity-verified current, and the saved `Embedded files` copy is verified
+  equal. Multimodal embedding is opt-in and no multimodal vectors currently
+  exist.

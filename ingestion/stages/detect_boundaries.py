@@ -332,10 +332,14 @@ def extract_contract(section_items, page_number, image_items):
 
 
 def deterministic_fallback(contract):
+    """Keep every known image without guessing which text section it illustrates."""
     section_ids = contract["ordered_section_ids"]
     return {
         "boundaries": section_ids[:-1],
-        "images": [],
+        "images": [
+            {"image_id": image_id, "section_ids": []}
+            for image_id in contract["original_images"]
+        ],
         "standalone_image_sections": [],
     }
 
@@ -469,6 +473,17 @@ def validate_output(model_response, contract):
             if section_id in seen_standalone:
                 raise ValueError("A standalone image section cannot also have text image assignment")
             assigned_sections.add(section_id)
+
+    missing_images = [
+        image_id
+        for image_id in contract["original_images"]
+        if image_id not in seen_images
+    ]
+    if missing_images:
+        raise ValueError(
+            "Missing image assignment for original image IDs: "
+            + ", ".join(missing_images)
+        )
 
     all_sections = set(ordered_ids)
     assigned_chunk_sections = set()

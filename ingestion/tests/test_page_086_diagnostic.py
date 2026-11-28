@@ -318,11 +318,14 @@ class TestPage086Diagnostic(unittest.TestCase):
         )
 
     @staticmethod
-    def _fake_success_response(boundaries):
+    def _fake_success_response(boundaries, image_ids):
         output_text = json.dumps(
             {
                 "boundaries": boundaries,
-                "images": [],
+                "images": [
+                    {"image_id": image_id, "section_ids": []}
+                    for image_id in image_ids
+                ],
                 "standalone_image_sections": [],
             }
         )
@@ -339,7 +342,12 @@ class TestPage086Diagnostic(unittest.TestCase):
         second = deterministic_fallback(contract)
         expected = {
             "boundaries": list(EXPECTED_SECTION_IDS[:-1]),
-            "images": [],
+            "images": [
+                {
+                    "image_id": next(iter(contract["original_images"])),
+                    "section_ids": [],
+                }
+            ],
             "standalone_image_sections": [],
         }
         self.assertEqual(first, expected)
@@ -394,7 +402,11 @@ class TestPage086Diagnostic(unittest.TestCase):
                 self.assertNotIn("provider_detail", safe_report(result))
 
     def test_success_uses_one_request_for_only_the_configured_page_inputs(self):
-        response = self._fake_success_response(list(EXPECTED_SECTION_IDS[:-1]))
+        contract, _, _, _ = _prepare_request()
+        response = self._fake_success_response(
+            list(EXPECTED_SECTION_IDS[:-1]),
+            list(contract["original_images"]),
+        )
         with self._api_key_patch(), patch.dict(
             os.environ,
             {"GEMINI_MODEL": "configured-diagnostic-model"},

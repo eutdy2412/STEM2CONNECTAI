@@ -58,6 +58,84 @@ class TestChunkAssembly(unittest.TestCase):
             self.page["text"][preserved[0]["start_char"]:preserved[0]["end_char"]],
         )
 
+    def test_invalid_section_offsets_preserve_text_and_become_unavailable(self):
+        source_text = "source text"
+        section = {
+            "section_id": "page_023_s001",
+            "text": "preserved section text",
+            "start_char": -1,
+            "end_char": 7,
+        }
+        preserved = build_chunks.preserve_sections(source_text, [section])[0]
+        self.assertEqual(preserved["text"], "preserved section text")
+        self.assertIsNone(preserved["start_char"])
+        self.assertIsNone(preserved["end_char"])
+
+        too_long = dict(section, start_char=1, end_char=len(source_text) + 1)
+        preserved_too_long = build_chunks.preserve_sections(source_text, [too_long])[0]
+        self.assertEqual(preserved_too_long["text"], "preserved section text")
+        self.assertIsNone(preserved_too_long["start_char"])
+        self.assertIsNone(preserved_too_long["end_char"])
+
+    def test_section_text_assembly_trims_only_overlapping_source_spans(self):
+        overlapping = [
+            {"text": "abcdefg", "start_char": 0, "end_char": 7},
+            {"text": "fghij", "start_char": 5, "end_char": 10},
+        ]
+        self.assertEqual(build_chunks.assemble_section_text(overlapping), "abcdefghij")
+
+        reversed_overlapping = [
+            {"text": "fghij", "start_char": 5, "end_char": 10},
+            {"text": "abcdefg", "start_char": 0, "end_char": 7},
+        ]
+        self.assertEqual(
+            build_chunks.assemble_section_text(reversed_overlapping),
+            "abcdefghij",
+        )
+
+        contiguous = [
+            {"text": "abc", "start_char": 0, "end_char": 3},
+            {"text": "def", "start_char": 3, "end_char": 6},
+        ]
+        self.assertEqual(build_chunks.assemble_section_text(contiguous), "abcdef")
+
+        with_gap = [
+            {"text": "abc", "start_char": 0, "end_char": 3},
+            {"text": "ghi", "start_char": 6, "end_char": 9},
+        ]
+        self.assertEqual(build_chunks.assemble_section_text(with_gap), "abcghi")
+
+    def test_section_text_assembly_uses_verified_overlap_when_offsets_are_missing(self):
+        sections = [
+            {"text": "abcdefg"},
+            {"text": "fghij", "overlap_chars": 2},
+            {"text": "xyz", "overlap_chars": 2},
+        ]
+        self.assertEqual(
+            build_chunks.assemble_section_text(sections),
+            "abcdefghijxyz",
+        )
+
+    def test_section_text_assembly_tracks_offsets_across_missing_offsets(self):
+        sections = [
+            {"text": "abcdefg", "start_char": 0, "end_char": 7},
+            {"text": "fghij", "overlap_chars": 2},
+            {"text": "fghij", "start_char": 5, "end_char": 10},
+        ]
+        self.assertEqual(build_chunks.assemble_section_text(sections), "abcdefghij")
+
+    def test_mixed_offsets_preserve_input_order_when_source_order_is_unknown(self):
+        sections = [
+            {"text": "fghij", "start_char": 5, "end_char": 10},
+            {"text": "XYZ"},
+            {"text": "abcdefg", "start_char": 0, "end_char": 7},
+            {"text": "123"},
+        ]
+        self.assertEqual(
+            build_chunks.assemble_section_text(sections),
+            "abcdefghijXYZ123",
+        )
+
     def test_real_sat_page_can_be_assembled_by_section_ids(self):
         boundary = {
             "page_id": "page_023",
@@ -135,6 +213,33 @@ class TestChunkAssembly(unittest.TestCase):
         )[0]
         self.assertEqual(chunk["chunk_id"], chunk_again["chunk_id"])
 
+    def test_empty_section_without_images_does_not_create_chunk(self):
+        empty_section = {
+            "section_id": "page_023_s001",
+            "text": "",
+            "start_char": 0,
+            "end_char": 0,
+            "overlap_chars": 0,
+        }
+        boundary = {
+            "page_id": "page_023",
+            "section_ids": ["page_023_s001"],
+        }
+        with patch.object(
+            build_chunks, "load_page", return_value=(dict(self.page, text=""), None)
+        ), patch.object(
+            build_chunks, "load_sections", return_value=[empty_section]
+        ):
+            chunks = build_chunks.assemble_boundary_document(
+                boundary,
+                "page_023.json",
+                SECTION_FOLDER,
+                RAW_PAGE_FOLDER,
+                PROJECT_FOLDER,
+            )
+
+        self.assertEqual(chunks, [])
+
     def test_real_gemini_boundary_sample_integration(self):
         boundary_path = (
             BOOK_TIMELINE / "Boundary files" / "10rangi" / "Физик" / "page_005.json"
@@ -181,16 +286,24 @@ class TestChunkAssembly(unittest.TestCase):
                 ["page_005_s006"],
             ],
         )
-        self.assertTrue(
-            all(
-                chunk["text"] == "".join(
-                    section["text"]
-                    for section in source_sections
-                    if section["section_id"] in chunk["section_ids"]
-                )
-                for chunk in chunks
+        source_by_id = {section["section_id"]: section for section in source_sections}
+
+        def expected_text(section_ids):
+            intervals = sorted(
+                (source_by_id[section_id]["start_char"],
+                 source_by_id[section_id]["end_char"])
+                for section_id in section_ids
             )
-        )
+            pieces = []
+            covered_end = None
+            for start, end in intervals:
+                pieces.append(raw_page["text"][max(start, covered_end or start):end])
+                covered_end = max(covered_end or end, end)
+            return "".join(pieces)
+
+        independently_expected = [expected_text(chunk["section_ids"]) for chunk in chunks]
+        self.assertEqual([chunk["text"] for chunk in chunks], independently_expected)
+        self.assertEqual("".join(independently_expected), raw_page["text"])
         self.assertEqual(chunks[0]["image_ids"], ["page_005_i01"])
         self.assertEqual(chunks[1]["image_ids"], ["page_005_i01"])
         self.assertEqual(chunks[0]["image_paths"], raw_page["image_paths"])
@@ -235,16 +348,125 @@ class TestChunkAssembly(unittest.TestCase):
             )
         )
 
-    def test_flagged_boundary_fallback_is_not_chunked(self):
+    def test_deterministic_fallback_emits_unassigned_images_as_image_only_chunks(self):
         boundary = {
+            "grade": "10",
+            "subject": "Физик",
+            "page_index": 23,
             "processing_status": "fallback",
             "fallback_used": True,
+            "fallback_reason": "model_output_validation_failed",
+            "failure": {
+                "category": "model_output_validation_failed",
+                "failure": "model_output_validation_failed",
+            },
             "boundaries": ["page_023_s001"],
-            "images": [],
+            "images": [{"image_id": "page_023_i01", "section_ids": []}],
             "standalone_image_sections": [],
         }
 
-        with self.assertRaisesRegex(ValueError, "Fallback boundary output"):
+        with patch.object(build_chunks, "load_page", return_value=(self.page, None)), patch.object(
+            build_chunks, "load_sections", return_value=self.sections
+        ):
+            chunks = build_chunks.assemble_boundary_document(
+                boundary,
+                "page_023.json",
+                SECTION_FOLDER,
+                RAW_PAGE_FOLDER,
+                PROJECT_FOLDER,
+            )
+
+        self.assertEqual(
+            [section_id for chunk in chunks for section_id in chunk["section_ids"]],
+            ["page_023_s001", "page_023_s002"],
+        )
+        image_chunks = [chunk for chunk in chunks if chunk["image_ids"]]
+        self.assertEqual(len(image_chunks), 1)
+        self.assertEqual(image_chunks[0]["section_ids"], [])
+        self.assertEqual(image_chunks[0]["text"], "")
+        self.assertEqual(image_chunks[0]["image_ids"], ["page_023_i01"])
+        self.assertEqual(
+            image_chunks[0]["image_paths"],
+            ["books/10rangi/Физик/023_01.png"],
+        )
+
+    def test_non_deterministic_fallback_remains_blocked(self):
+        boundary = {
+            "grade": "10",
+            "subject": "Физик",
+            "page_index": 23,
+            "processing_status": "fallback",
+            "fallback_used": True,
+            "fallback_reason": "timeout",
+            "failure": {"category": "timeout", "failure": "timeout"},
+            "boundaries": ["page_023_s001"],
+            "images": [{"image_id": "page_023_i01", "section_ids": []}],
+            "standalone_image_sections": [],
+        }
+
+        with self.assertRaisesRegex(ValueError, "validated deterministic fallback"):
+            build_chunks.build_gemini_specs(
+                boundary,
+                "page_023.json",
+                self.sections,
+                self.page,
+            )
+
+    def test_fallback_preserves_manifest_custom_image_ids(self):
+        page = dict(self.page, image_ids=["custom-image-id"])
+        boundary = {
+            "grade": "10",
+            "subject": "Физик",
+            "page_index": 23,
+            "processing_status": "fallback",
+            "fallback_used": True,
+            "fallback_reason": "model_output_validation_failed",
+            "failure": {
+                "category": "model_output_validation_failed",
+                "failure": "model_output_validation_failed",
+            },
+            "boundaries": ["page_023_s001"],
+            "images": [{"image_id": "custom-image-id", "section_ids": []}],
+            "standalone_image_sections": [],
+        }
+
+        specs = build_chunks.build_gemini_specs(
+            boundary,
+            "page_023.json",
+            self.sections,
+            page,
+        )
+
+        self.assertEqual(specs[-1]["_assigned_image_ids"], ["custom-image-id"])
+        self.assertEqual(
+            specs[-1]["_resolved_image_paths"],
+            {"custom-image-id": "books/10rangi/Физик/023_01.png"},
+        )
+
+    def test_fallback_image_record_rejects_extra_keys(self):
+        boundary = {
+            "grade": "10",
+            "subject": "Физик",
+            "page_index": 23,
+            "processing_status": "fallback",
+            "fallback_used": True,
+            "fallback_reason": "model_output_validation_failed",
+            "failure": {
+                "category": "model_output_validation_failed",
+                "failure": "model_output_validation_failed",
+            },
+            "boundaries": ["page_023_s001"],
+            "images": [
+                {
+                    "image_id": "page_023_i01",
+                    "section_ids": [],
+                    "note": "unexpected",
+                }
+            ],
+            "standalone_image_sections": [],
+        }
+
+        with self.assertRaisesRegex(ValueError, "invalid image record"):
             build_chunks.build_gemini_specs(
                 boundary,
                 "page_023.json",

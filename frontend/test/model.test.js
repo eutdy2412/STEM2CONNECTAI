@@ -1,0 +1,206 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  createChat,
+  groupChatsByActivity,
+  normalizeChatTitle,
+  nonEmptyChats,
+  persistedChatState,
+  readSavedState,
+  renameActionForKey,
+  shortChatTitle,
+  sourceCatalogLabel,
+  sourcePageLabel,
+  sourceQuestion,
+  validCitationNumbers,
+} from "../src/model.js";
+import { apiUrl, createInactivityTimer, decodeSSEFrame, splitSSEFrames } from "../src/api.js";
+import { scrollBehaviorForMotion } from "../src/motion.js";
+
+test("reduced motion makes scroll changes instant", () => {
+  assert.equal(scrollBehaviorForMotion(true), "instant");
+  assert.equal(scrollBehaviorForMotion(false), "smooth");
+});
+
+test("Medle reader labels distinguish unknown pages and ranges", () => {
+  assert.equal(sourcePageLabel({ page_known: false, page: "42" }), "Page unknown");
+  assert.equal(sourcePageLabel({ page_known: true, page: "42" }), "Page unknown");
+  assert.equal(
+    sourcePageLabel({
+      page_known: true,
+      page: "42",
+      page_label: "Medle page 42",
+    }),
+    "Medle page 42",
+  );
+  assert.equal(
+    sourcePageLabel({
+      page_known: true,
+      page: "42",
+      page_end: "43",
+      page_label: "Medle pages 42–43",
+    }),
+    "Medle pages 42–43",
+  );
+  assert.equal(
+    sourcePageLabel({ page_known: true, page: "42", page_label: "Medle page 43" }),
+    "Page unknown",
+  );
+  assert.equal(
+    sourcePageLabel({ page_known: true, page: "0" }, "mn"),
+    "Хуудас тодорхойгүй",
+  );
+});
+
+test("sources heading safely handles an empty selection and reads its question", () => {
+  assert.equal(sourceQuestion(null), "");
+  assert.equal(sourceQuestion({ question: "What is force?" }), "What is force?");
+});
+
+test("source catalog labels use subject and grade, never an official book title", () => {
+  const catalog = {
+    grades: [{
+      grade: "10",
+      subjects: [{
+        subject_id: "grade-10-book-258",
+        book_id: "258",
+        book_label: { en: "Physics · Grade 10", mn: "Физик · 10-р анги" },
+        name: { en: "Physics", mn: "Физик" },
+      }],
+    }],
+  };
+  assert.equal(
+    sourceCatalogLabel({ grade: "10", book_id: "258" }, catalog, "en"),
+    "Physics · Grade 10",
+  );
+  assert.equal(
+    sourceCatalogLabel({ grade: "10", book_id: "258" }, catalog, "mn"),
+    "Физик · 10-р анги",
+  );
+});
+
+test("history groups use the localized activity buckets without empty sections", () => {
+  const now = new Date(2026, 10, 26, 12).getTime();
+  const atDay = (day) => new Date(2026, 10, day, 9).getTime();
+  const groups = groupChatsByActivity([
+    { id: "today", updatedAt: atDay(26) },
+    { id: "yesterday", updatedAt: atDay(25) },
+    { id: "week", updatedAt: atDay(20) },
+    { id: "month", updatedAt: atDay(1) },
+    { id: "older", updatedAt: new Date(2026, 9, 20).getTime() },
+  ], now);
+  assert.deepEqual(groups.map(({ key, chats }) => [key, chats.map(({ id }) => id)]), [
+    ["today", ["today"]],
+    ["yesterday", ["yesterday"]],
+    ["previous7Days", ["week"]],
+    ["previous30Days", ["month"]],
+    ["older", ["older"]],
+  ]);
+});
+
+test("citations only link to sources supplied for that answer", () => {
+  assert.deepEqual(
+    [...validCitationNumbers("Claim [1], unsupported [8].", [{ n: 1 }])],
+    [1],
+  );
+});
+
+test("SSE frame parser handles JSON payloads and incomplete chunks", () => {
+  const first = splitSSEFrames('event: status\r\ndata: {"stage":"searching"}\r\n\r\n');
+  assert.deepEqual(first.events, [{ event: "status", data: { stage: "searching" } }]);
+  const partial = splitSSEFrames('event: sources\ndata: {"sources":[');
+  assert.deepEqual(partial.events, []);
+  const complete = splitSSEFrames(`${partial.remainder}{"n":1}]}\n\n`);
+  assert.deepEqual(complete.events[0], {
+    event: "sources",
+    data: { sources: [{ n: 1 }] },
+  });
+  assert.deepEqual(decodeSSEFrame("data: first\ndata: second"), {
+    event: "message",
+    data: "first\nsecond",
+  });
+});
+
+test("saved state tolerates unavailable storage and creates an empty chat", () => {
+  assert.equal(readSavedState({ getItem: () => { throw new Error("blocked"); } }), null);
+  const chat = createChat("10", "grade-10-book-258");
+  assert.equal(chat.grade, "10");
+  assert.equal(chat.subjectId, "grade-10-book-258");
+  assert.deepEqual(chat.messages, []);
+  assert.equal(shortChatTitle("This is an example of a question that is too long to fit"), "This is an example of a question that…");
+});
+
+test("empty chats are omitted from history and persisted state", () => {
+  const empty = createChat("10", "grade-10-book-258");
+  empty.updatedAt = 30;
+  const older = { id: "older", draft: "", messages: [{ role: "user", text: "Q" }], updatedAt: 10 };
+  const recent = { id: "recent", draft: "", messages: [{ role: "user", text: "Q2" }], updatedAt: 20 };
+  assert.deepEqual(nonEmptyChats([empty, older, recent]).map((chat) => chat.id), ["older", "recent"]);
+  assert.deepEqual(persistedChatState([empty, older, recent], empty.id), {
+    chats: [recent, older],
+    activeChatId: "recent",
+  });
+  assert.deepEqual(persistedChatState([empty], empty.id), { chats: [], activeChatId: "" });
+  const restored = readSavedState({
+    getItem: () => JSON.stringify({
+      chats: [empty, older],
+      activeChatId: empty.id,
+    }),
+  });
+  assert.deepEqual(restored.chats.map((chat) => chat.id), ["older"]);
+});
+
+test("renaming trims titles, caps them at 80 characters, and preserves empty names", () => {
+  assert.equal(normalizeChatTitle("  A title  "), "A title");
+  assert.equal(normalizeChatTitle(" ".repeat(5), "Existing title"), "Existing title");
+  assert.equal(normalizeChatTitle("N".repeat(90)).length, 80);
+  assert.equal(renameActionForKey("Enter"), "save");
+  assert.equal(renameActionForKey("Escape"), "cancel");
+  assert.equal(renameActionForKey("Enter", true), "");
+});
+
+test("saved in-flight answers become stopped after a reload", () => {
+  const saved = readSavedState({
+    getItem: () => JSON.stringify({
+      chats: [{
+        id: "c1",
+        draft: "",
+        messages: [{ id: "a1", role: "assistant", status: "writing", text: "Partial" }],
+      }],
+    }),
+  });
+  assert.equal(saved.chats[0].messages[0].status, "stopped");
+  assert.equal(saved.chats[0].messages[0].text, "Partial");
+});
+
+test("SSE inactivity timer restarts after activity and clears on completion", () => {
+  let nextId = 0;
+  const timers = new Map();
+  const scheduler = {
+    setTimeout(callback, delay) {
+      const id = ++nextId;
+      timers.set(id, { callback, delay });
+      return id;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+  };
+  let timedOut = false;
+  const timer = createInactivityTimer(() => { timedOut = true; }, 30000, scheduler);
+  const initialId = [...timers.keys()][0];
+  timer.reset();
+  assert.equal(timers.has(initialId), false);
+  assert.equal(timers.size, 1);
+  const [resetId, resetTimer] = [...timers.entries()][0];
+  assert.equal(resetTimer.delay, 30000);
+  resetTimer.callback();
+  assert.equal(timedOut, true);
+  timer.clear();
+  assert.equal(timers.has(resetId), false);
+});
+
+test("API URLs support an optional base URL without embedding credentials", () => {
+  assert.equal(apiUrl("/api/catalog", "https://api.example/"), "https://api.example/api/catalog");
+  assert.equal(apiUrl("api/chat", ""), "/api/chat");
+});

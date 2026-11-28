@@ -59,3 +59,7 @@ OUTPUT AND SOURCE RULES
    not make it clear.
 9. Return only existing image IDs. Empty images and standalone_image_sections
    arrays are valid when appropriate.
+10. Include each supplied image ID exactly once in images. If its associated text
+    section is unclear, use an empty section_ids array instead of guessing. Use
+    standalone_image_sections only for existing sections known to represent
+    image-only content; it is not a substitute for preserving an unassigned image ID.

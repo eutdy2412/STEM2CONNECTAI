@@ -38,6 +38,7 @@ SUBJECT_LABELS: Final = {
 
 TEXT: Final = {
     MONGOLIAN: {
+        "service_status": "Хариултын үйлчилгээ хараахан холбогдоогүй байна.",
         "grade": "Анги",
         "subject": "Хичээл",
         "selection_hint": "Сонгосон анги, хичээл дараагийн асуултад хэрэглэгдэнэ.",
@@ -48,6 +49,7 @@ TEXT: Final = {
         "conversation": "Суралцах яриа",
         "question": "Асуулт",
         "question_placeholder": "Асуултаа Монгол хэлээр бичнэ үү…",
+        "question_help": "Заавал бөглөнө · 2,000 тэмдэгт хүртэл.",
         "submit_question": "Асуулт илгээх",
         "preparing_answer": "Хариулт бэлдэж байна…",
         "greeting": (
@@ -83,6 +85,7 @@ TEXT: Final = {
         "message_caption": "{grade}-р анги · {subject}",
     },
     ENGLISH: {
+        "service_status": "The answer service is not connected yet.",
         "grade": "Grade",
         "subject": "Subject",
         "selection_hint": "Your selected grade and subject will be used for your next question.",
@@ -93,6 +96,7 @@ TEXT: Final = {
         "conversation": "Study conversation",
         "question": "Question",
         "question_placeholder": "Type your question in Mongolian…",
+        "question_help": "Required · Up to 2,000 characters.",
         "submit_question": "Send question",
         "preparing_answer": "Preparing an answer…",
         "greeting": (

@@ -1,0 +1,484 @@
+import asyncio
+import json
+import threading
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from ingestion.stages.embed_store import (
+    DOCUMENT_FORMAT,
+    QUERY_FORMAT,
+)
+from tutor_api.backend import TutorBackend
+from tutor_api.catalog import catalog_from_records
+from tutor_api.main import create_app
+
+
+SUBJECT = {
+    "id": "grade-10-book-258",
+    "subject_id": "grade-10-book-258",
+    "book_id": "258",
+    "subject": "Физик",
+    "source_subject": "Физик",
+    "name": {"en": "Physics", "mn": "Физик"},
+}
+CATALOG = {"grades": [{"grade": 10, "subjects": [SUBJECT]}]}
+REQUEST = {
+    "chat_id": "c_1",
+    "grade": 10,
+    "subject_id": SUBJECT["subject_id"],
+    "question": "What is force?",
+    "history": [],
+    "ui_language": "en",
+}
+
+
+class StubBackend:
+    def __init__(self, events=None, error=None):
+        self.received = None
+        self.events = events or []
+        self.error = error
+
+    def catalog(self):
+        return CATALOG
+
+    async def chat_events(self, request, subject):
+        self.received = (request, subject)
+        for event in self.events:
+            yield event
+        if self.error:
+            raise self.error
+
+
+class FakeCollection:
+    def __init__(self, records=None):
+        self.metadata = {
+            "embedding_provider": "google-genai",
+            "embedding_model": "gemini-embedding-2",
+            "embedding_api_version": "v1beta",
+            "embedding_mode": "text",
+            "embedding_document_format": DOCUMENT_FORMAT,
+            "embedding_query_format": QUERY_FORMAT,
+            "embedding_dimension": 2,
+        }
+        self.records = records if records is not None else [
+            {
+                "id": "chunk-a",
+                "document": "Force changes an object's motion.",
+                "metadata": {
+                    "grade": "10",
+                    "subject": "Физик",
+                    "book_id": "258",
+                    "page_start": 42,
+                    "page_end": 43,
+                    "source_url": "https://medle.mn/book/258",
+                },
+            }
+        ]
+        self.query_args = None
+
+    def query(self, **kwargs):
+        self.query_args = kwargs
+        records = [
+            record
+            for record in self.records
+            if all(
+                record["metadata"].get(key) == value
+                for clause in kwargs["where"]["$and"]
+                for key, value in clause.items()
+            )
+        ]
+        return {
+            "ids": [[record["id"] for record in records]],
+            "documents": [[record["document"] for record in records]],
+            "metadatas": [[record["metadata"] for record in records]],
+        }
+
+
+class FakeModels:
+    def __init__(self, answer="Newton's first law applies [1]."):
+        self.answer = answer
+        self.embedding_input = None
+        self.contents = None
+        self.config = None
+        self.embedding_error = None
+        self.started = threading.Event()
+        self.closed = False
+
+    async def embed_content(self, *, model, contents):
+        self.embedding_input = contents
+        if self.embedding_error:
+            raise self.embedding_error
+        return SimpleNamespace(embeddings=[SimpleNamespace(values=[0.1, 0.2])])
+
+    async def generate_content_stream(self, *, model, contents, config):
+        self.contents = contents
+        self.config = config
+        models = self
+
+        async def chunks():
+            try:
+                models.started.set()
+                if models.answer == "__BLOCK__":
+                    await asyncio.Event().wait()
+                for part in models.answer.split("|"):
+                    yield SimpleNamespace(text=part)
+            finally:
+                models.closed = True
+
+        return chunks()
+
+
+class FakeClient:
+    def __init__(self, models):
+        self.aio = SimpleNamespace(models=models, aclose=self.close)
+        self.closed = False
+
+    async def close(self):
+        self.closed = True
+
+
+def parse_sse(body):
+    events = []
+    current = {}
+    for line in body.splitlines():
+        if line.startswith("event: "):
+            current["event"] = line[7:]
+        elif line.startswith("data: "):
+            current["data"] = json.loads(line[6:])
+            events.append(current)
+            current = {}
+    return events
+
+
+class TutorApiTests(unittest.TestCase):
+    def test_catalog_lists_only_represented_grade_books_with_bilingual_names(self):
+        result = catalog_from_records(
+            [
+                {"grade": "10", "subject": "Физик", "book_id": "258"},
+                {"grade": "11", "subject": "Хими", "book_id": "271"},
+                {"grade": "10", "subject": "Физик", "book_id": "258"},
+                {"grade": "12", "subject": "Unsupported", "book_id": "999"},
+                {
+                    "grade": "10",
+                    "subject": "Физик",
+                    "book_id": "258",
+                    "book_title": "Unverified local title",
+                    "edition": "2024",
+                },
+            ]
+        )
+        self.assertEqual([item["grade"] for item in result["grades"]], [10, 11, 12])
+        physics = result["grades"][0]["subjects"][0]
+        self.assertEqual(physics["subject_id"], "grade-10-book-258")
+        self.assertEqual(physics["name"], {"en": "Physics", "mn": "Физик"})
+        self.assertEqual(
+            physics["book_label"],
+            {"en": "Physics · Grade 10", "mn": "Физик · 10-р анги"},
+        )
+        self.assertEqual(physics["book_label_kind"], "catalog")
+        self.assertFalse(physics["book_label_is_official"])
+        self.assertEqual(len(physics["starter_questions"]["en"]), 3)
+        self.assertNotIn("book_title", physics)
+        self.assertEqual(result["grades"][2]["subjects"][0]["name"]["en"], "Unsupported")
+
+    def test_fourteen_books_get_distinct_catalog_labels_and_bilingual_subjects(self):
+        # Twelve source books plus two synthetic same-subject variants exercise
+        # unique labels without adding unsupported books to the production catalog.
+        source_books = [
+            ("10", "Биологи", "257"),
+            ("10", "Газарзүй", "259"),
+            ("10", "Монголын түүх", "262"),
+            ("10", "Нийгэм судлал", "461"),
+            ("10", "Физик", "258"),
+            ("10", "Хими", "260"),
+            ("11", "Биологи", "417"),
+            ("11", "Газарзүй", "270"),
+            ("11", "Монголын түүх", "485"),
+            ("11", "Нийгэм судлал", "7"),
+            ("11", "Физик", "269"),
+            ("11", "Хими", "271"),
+            ("10", "Физик", "258-alt"),
+            ("11", "Монголын түүх", "485-alt"),
+        ]
+        result = catalog_from_records(
+            [
+                {"grade": grade, "subject": subject, "book_id": book_id}
+                for grade, subject, book_id in source_books
+            ]
+        )
+        books = [
+            book
+            for grade in result["grades"]
+            for book in grade["subjects"]
+        ]
+        self.assertEqual(len(books), 14)
+        english_labels = [book["book_label"]["en"] for book in books]
+        mongolian_labels = [book["book_label"]["mn"] for book in books]
+        self.assertEqual(len(set(english_labels)), 14)
+        self.assertEqual(len(set(mongolian_labels)), 14)
+        self.assertIn("Physics · Grade 10 · Book 258", english_labels)
+        self.assertIn("Physics · Grade 10 · Book 258-alt", english_labels)
+        for book in books:
+            self.assertEqual(set(book["name"]), {"en", "mn"})
+            self.assertEqual(book["book_label_kind"], "catalog")
+            self.assertFalse(book["book_label_is_official"])
+            self.assertNotIn("book_title", book)
+            self.assertNotIn("edition", book)
+
+    def test_catalog_and_health_routes(self):
+        client = TestClient(create_app(StubBackend()))
+        self.assertEqual(client.get("/api/catalog").json(), CATALOG)
+        self.assertEqual(client.get("/api/health").json(), {"status": "ok"})
+
+    def test_cors_is_restricted_to_configured_frontend_origins(self):
+        with patch.dict("os.environ", {"API_CORS_ORIGINS": "https://tutor.example"}):
+            client = TestClient(create_app(StubBackend()))
+        allowed = client.get(
+            "/api/catalog", headers={"Origin": "https://tutor.example"}
+        )
+        denied = client.get(
+            "/api/catalog", headers={"Origin": "http://localhost:5173"}
+        )
+        self.assertEqual(
+            allowed.headers.get("access-control-allow-origin"),
+            "https://tutor.example",
+        )
+        self.assertIsNone(denied.headers.get("access-control-allow-origin"))
+
+    def test_chat_emits_status_sources_answer_and_done_in_order(self):
+        backend = StubBackend(
+            [
+                {"event": "status", "data": {"stage": "searching"}},
+                {"event": "sources", "data": {"sources": [{"n": 1, "page_known": False}]}},
+                {"event": "status", "data": {"stage": "writing"}},
+                {"event": "delta", "data": {"text": "Answer [1]"}},
+                {"event": "done", "data": {"status": "done", "title": "What is force?"}},
+            ]
+        )
+        response = TestClient(create_app(backend)).post("/api/chat", json=REQUEST)
+        events = parse_sse(response.text)
+        self.assertEqual(
+            [event["event"] for event in events],
+            ["status", "sources", "status", "delta", "done"],
+        )
+        self.assertEqual(events[0]["data"]["stage"], "searching")
+        self.assertEqual(events[2]["data"]["stage"], "writing")
+
+    def test_invalid_request_and_unknown_grade_book_are_machine_readable(self):
+        client = TestClient(create_app(StubBackend()))
+        invalid = client.post("/api/chat", json={**REQUEST, "question": "  "})
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(invalid.json()["code"], "invalid")
+        unknown = client.post("/api/chat", json={**REQUEST, "subject_id": "other"})
+        self.assertEqual(unknown.status_code, 400)
+        self.assertEqual(unknown.json()["code"], "invalid")
+
+    def test_route_forwards_only_last_ten_history_messages(self):
+        backend = StubBackend()
+        history = [
+            {"role": "user" if index % 2 == 0 else "assistant", "text": f"msg {index}"}
+            for index in range(12)
+        ]
+        response = TestClient(create_app(backend)).post(
+            "/api/chat", json={**REQUEST, "history": history}
+        )
+        self.assertEqual(response.status_code, 200)
+        request, subject = backend.received
+        self.assertEqual([item.text for item in request.history], [f"msg {i}" for i in range(2, 12)])
+        self.assertEqual(subject["book_id"], "258")
+
+    def _real_backend(self, answer="Newton's first law applies [1].", collection=None, models=None):
+        models = models or FakeModels(answer)
+        client = FakeClient(models)
+        backend = TutorBackend(
+            catalog=CATALOG,
+            collection=collection or FakeCollection(),
+            client_factory=lambda _settings, _key: client,
+            api_key_loader=lambda: "offline-test-key",
+            chat_model="verified-test-model",
+        )
+        return backend, models, client
+
+    def test_real_service_filters_by_grade_subject_and_book_and_sends_only_matching_sources(self):
+        collection = FakeCollection(
+            [
+                {
+                    "id": "matching",
+                    "document": "Force changes motion.",
+                    "metadata": {
+                        "grade": "10",
+                        "subject": "Физик",
+                        "book_id": "258",
+                        "page_start": 42,
+                        "page_end": 43,
+                    },
+                },
+                {
+                    "id": "wrong-book",
+                    "document": "Irrelevant book content.",
+                    "metadata": {"grade": "10", "subject": "Физик", "book_id": "999"},
+                },
+            ]
+        )
+        backend, models, _client = self._real_backend(collection=collection)
+        events = asyncio.run(self._collect(backend))
+        self.assertEqual(collection.query_args["where"], {"$and": [
+            {"grade": "10"}, {"subject": "Физик"}, {"book_id": "258"}
+        ]})
+        self.assertEqual(models.embedding_input, "task: question answering | query: What is force?")
+        source_event = next(event for event in events if event["event"] == "sources")
+        self.assertEqual(
+            [source["source_id"] for source in source_event["data"]["sources"]],
+            ["matching"],
+        )
+        source = source_event["data"]["sources"][0]
+        self.assertTrue(source["page_known"])
+        self.assertEqual(source["page"], "42")
+        self.assertEqual(source["page_end"], "43")
+        self.assertEqual(source["page_kind"], "medle_reader_label")
+        self.assertEqual(source["page_label"], "Medle pages 42–43")
+        self.assertEqual(source["excerpt"], "Force changes motion.")
+        self.assertEqual(source["grade"], "10")
+        self.assertEqual(source["subject"], "Физик")
+        self.assertNotIn("book_title", source)
+        self.assertNotIn("chapter", source)
+        self.assertIn("[1] Force changes motion.", models.contents[-1]["parts"][0]["text"])
+        self.assertLess(
+            [event["event"] for event in events].index("sources"),
+            [event["event"] for event in events].index("delta"),
+        )
+
+    def test_source_without_indexed_page_stays_unknown_with_medle_page_kind(self):
+        collection = FakeCollection(
+            [
+                {
+                    "id": "no-page",
+                    "document": "Text with no indexed page metadata.",
+                    "metadata": {
+                        "grade": "10",
+                        "subject": "Физик",
+                        "book_id": "258",
+                    },
+                }
+            ]
+        )
+        backend, _models, _client = self._real_backend(collection=collection)
+        events = asyncio.run(self._collect(backend))
+        source = next(
+            event["data"]["sources"][0]
+            for event in events
+            if event["event"] == "sources"
+        )
+        self.assertFalse(source["page_known"])
+        self.assertIsNone(source["page"])
+        self.assertIsNone(source["page_end"])
+        self.assertIsNone(source["page_label"])
+        self.assertEqual(source["page_kind"], "medle_reader_label")
+        self.assertEqual(source["excerpt"], "Text with no indexed page metadata.")
+
+    async def _collect(self, backend):
+        request = SimpleNamespace(
+                question=REQUEST["question"],
+                grade=REQUEST["grade"],
+                ui_language="en",
+                history=[],
+            )
+        return await self._collect_request(backend, request)
+
+    async def _collect_request(self, backend, request):
+        events = []
+        async for event in backend.chat_events(request, SUBJECT):
+            events.append(event)
+        return events
+
+    def test_generated_citations_are_matched_and_raw_html_removed(self):
+        backend, _models, _client = self._real_backend(
+            answer="Supported [1], invented [8]. <b>HTML</b>"
+        )
+        events = asyncio.run(self._collect(backend))
+        delta = next(event["data"]["text"] for event in events if event["event"] == "delta")
+        self.assertEqual(delta, "Supported [1], invented . HTML")
+        self.assertNotIn("<", delta)
+
+    def test_not_found_is_explicit_and_never_emits_answer_delta(self):
+        backend, _models, _client = self._real_backend(answer="NOT_FOUND")
+        events = asyncio.run(self._collect(backend))
+        self.assertEqual(events[-1]["event"], "done")
+        self.assertEqual(events[-1]["data"]["status"], "not_found")
+        self.assertNotIn("delta", [event["event"] for event in events])
+
+    def test_no_matching_passages_returns_not_found_without_calling_chat_model(self):
+        collection = FakeCollection(records=[])
+        backend, models, _client = self._real_backend(collection=collection)
+        events = asyncio.run(self._collect(backend))
+        self.assertEqual(events[-1]["data"]["status"], "not_found")
+        self.assertEqual(events[1]["data"], {"sources": []})
+        self.assertIsNone(models.contents)
+
+    def test_follow_up_context_is_used_for_retrieval_and_generation(self):
+        backend, models, _client = self._real_backend()
+        request = SimpleNamespace(
+            question="Explain that again.",
+            grade=10,
+            ui_language="en",
+            history=[
+                SimpleNamespace(role="user", text="What is force?"),
+                SimpleNamespace(role="assistant", text="Force changes motion."),
+            ],
+        )
+        events = asyncio.run(self._collect_request(backend, request))
+        self.assertIn("user: What is force?", models.embedding_input)
+        self.assertIn("current follow-up: Explain that again.", models.embedding_input)
+        self.assertEqual(models.contents[0]["parts"][0]["text"], "What is force?")
+        self.assertEqual(models.contents[1]["role"], "model")
+        self.assertEqual(events[-1]["data"]["status"], "done")
+
+    def test_rate_limit_has_retry_after_and_provider_errors_are_not_success_responses(self):
+        backend, models, _client = self._real_backend()
+        models.embedding_error = RuntimeError("opaque")
+        models.embedding_error.status_code = 429
+        models.embedding_error.response = SimpleNamespace(headers={"Retry-After": "9"})
+        events = asyncio.run(self._collect(backend))
+        self.assertEqual(events[-1]["data"]["code"], "rate_limited")
+        self.assertEqual(events[-1]["data"]["retry_after"], 9)
+
+        backend, models, _client = self._real_backend()
+        models.embedding_error = RuntimeError("opaque")
+        events = asyncio.run(self._collect(backend))
+        self.assertEqual(events[-1]["data"]["code"], "server")
+        self.assertNotIn("opaque", json.dumps(events[-1]["data"]))
+
+    def test_cancellation_closes_provider_stream_and_client(self):
+        backend, models, client = self._real_backend(answer="__BLOCK__")
+
+        async def cancel_after_stream_starts():
+            generator = backend.chat_events(
+                SimpleNamespace(
+                    question=REQUEST["question"],
+                    grade=REQUEST["grade"],
+                    ui_language="en",
+                    history=[],
+                ),
+                SUBJECT,
+            )
+            while True:
+                event = await generator.__anext__()
+                if event["event"] == "status" and event["data"]["stage"] == "writing":
+                    break
+            task = asyncio.create_task(generator.__anext__())
+            await asyncio.wait_for(asyncio.to_thread(models.started.wait), timeout=1)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            await generator.aclose()
+
+        asyncio.run(cancel_after_stream_starts())
+        self.assertTrue(models.closed)
+        self.assertTrue(client.closed)
+
+
+if __name__ == "__main__":
+    unittest.main()

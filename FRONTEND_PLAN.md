@@ -2,7 +2,7 @@
 
 ## Goal
 
-Build a simple Streamlit tutor interface for Mongolian Grade 10–11 students.
+Maintain a simple tutor interface for Mongolian Grade 10–11 students.
 The app should make it easy to ask a question, receive a clear Mongolian
 explanation, and verify it against the selected textbook source and any related
 diagram. The student should not need to understand ingestion, embeddings,
@@ -37,24 +37,31 @@ Current verified state:
   The source/image labels and no-source message also translate by UI language.
 - The public answer-source contract exists and rejects answers without sources.
 - It safely removes private or unsafe URLs rather than displaying local paths.
-- The backend adapter intentionally returns no answer and reports that the tutor
-  service is not connected.
-- There is no real retrieval, embedding search, tutor generation, live citation
-  flow, or live image retrieval.
+- The Streamlit backend adapter intentionally returns no answer and reports
+  that its tutor service is not connected.
+- A separate React/Vite browser frontend exists in `frontend/`; it calls the
+  separate FastAPI service in `tutor_api/`.
+- The FastAPI backend includes index-backed retrieval and tutor-generation
+  code. The primary text collection and saved
+  `books timeline/Embedded files/chroma_full_corpus_gemini_embedding_2` copy
+  are integrity-verified equal. Live retrieval and answer quality remain
+  unverified.
 - Contract tests exist; the full fake-data UI matrix and real-user demo flow
   remain future validation work.
 
 ## Current documentation status
 
-The existing Markdown and project code confirm Streamlit as the local frontend
-framework. The project has a working `app.py`, `tutor_app/tutor_ui.py`,
-`tutor_app/tutor_contract.py`, and `tutor_app/tutor_service.py`. It does not
-yet have a connected RAG backend.
+The project has a local Streamlit UI (`app.py`, `tutor_app/`), a separate
+React/Vite browser frontend (`frontend/`), and a FastAPI API service
+(`tutor_api/`). The Streamlit service adapter remains disconnected. The API
+contains retrieval and generation implementation, and its primary text
+collection and saved `Embedded files` copy are verified equal; code and index
+integrity are not live quality validation.
 
-The ingestion pipeline already carries grade, subject, page, source URL, and
-image metadata that can support future sources and images. Those stages do not
-make the frontend retrieval or citations implemented. Treat the current UI as
-a contract-ready shell until real retrieval and generation are connected.
+The ingestion pipeline carries grade, subject, page, source URL, and image
+metadata. Treat Streamlit source cards as contract/UI components and the
+React/API path as implemented code whose current-index and live-answer behavior
+still need validation.
 
 ## MVP boundaries
 
@@ -68,12 +75,15 @@ a contract-ready shell until real retrieval and generation are connected.
   validation, loading text, errors, and source controls translate with the UI.
   Tutor answers always remain in Mongolian, regardless of selected UI language.
 - **Implemented:** Mongolian question input and a visible send action.
-- **Future integration:** Answer area with a readable, step-by-step Mongolian
-  explanation grounded in retrieved sources. The UI response contract is ready;
-  live source-grounded answers are not.
+- **Future Streamlit integration:** Answer area with a readable, step-by-step
+  Mongolian explanation grounded in retrieved sources. The separate
+  React/FastAPI path has retrieval/generation code, but current-index answer
+  quality is not verified.
 - **In progress:** Source cards with grade, subject, page number, and public
   source link. Source metadata and URL rendering exist in the contract/UI,
-  but live retrieval is not connected.
+  but the Streamlit adapter is disconnected. The primary API collection and
+  saved `Embedded files` copy are integrity-verified equal; live retrieval
+  quality remains unverified.
 - **Future:** Original diagram/image preview from a verified retrieved source.
 - **Implemented UI states:** Loading, no-source, missing-image, validation, and
   retryable disconnected-service/error messages use localized presentation text.
@@ -97,17 +107,21 @@ a contract-ready shell until real retrieval and generation are connected.
 
 ### 1. Inventory the actual app contract
 
-**Status: Implemented shell; real backend future**
+**Status: Streamlit shell implemented; its service integration remains future**
 
 The UI entry point is `app.py`. It sends `TutorRequest(question, grade, subject)`
 through `tutor_app/tutor_service.py`. The response contract requires:
 answer text, source ID, grade, subject, page, source URL, and optional image URL.
 
 The contract rejects an answered result with no source and rejects private or
-unsafe URLs. It does not yet retrieve sources or call a model.
+unsafe URLs. The Streamlit adapter does not retrieve sources or call a model.
+A separate FastAPI backend contains retrieval and generation code, and its
+primary text collection and saved `Embedded files` copy are integrity-verified
+equal; live quality is unverified.
 
 **Checkpoint:** The backend response shape and security rules are agreed; the
-remaining work is a real service implementation, not a new app.
+remaining work for Streamlit is service integration; the separate React/API
+path needs current-index and live-answer validation.
 
 ### 2. Define the three core student journeys
 
@@ -223,12 +237,14 @@ images do not break the answer; source text remains visible at narrow widths.
 
 ### 8. Connect the UI to the backend
 
-**Status: Future**
+**Status: React/Vite and FastAPI implementations exist; Streamlit integration
+and live full-corpus validation remain outstanding**
 
-Implement the server-side service to retrieve grounded chunks, call generation,
-and return a validated `TutorResponse`. Send only grade, subject, question, and
-the required retrieval context. Keep API credentials in Streamlit secrets or a
-server environment variable.
+The FastAPI service retrieves chunks, calls generation, and validates its
+response; the React/Vite client calls this API. The Streamlit adapter remains
+disconnected. The primary collection's integrity is verified, but retrieval
+and answer quality still require live checks. Keep API credentials in
+Streamlit secrets or a server environment variable.
 
 Do not invent an answer for retrieval, generation, quota, network, or provider
 failures. Add specific retryable or no-source behavior with simple Mongolian

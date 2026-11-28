@@ -17,6 +17,7 @@ from ingestion.stages.detect_boundaries import (
     call_gemini_api,
     chunk_assignments,
     detect_boundaries,
+    deterministic_fallback,
     extract_contract,
     validate_output,
 )
@@ -34,6 +35,12 @@ class TestBoundaryDetection(unittest.TestCase):
             {"image_id": "page_023_i02", "image_path": "books/023_02.png"},
         ]
         self.contract = extract_contract(self.sections, 23, self.images)
+
+    def unassigned_images(self):
+        return [
+            {"image_id": image["image_id"], "section_ids": []}
+            for image in self.images
+        ]
 
     def test_missing_json(self):
         with self.assertRaisesRegex(ValueError, "Missing JSON"):
@@ -75,7 +82,7 @@ class TestBoundaryDetection(unittest.TestCase):
     def test_missing_section(self):
         response = {
             "boundaries": ["page_023_s001"],
-            "images": [],
+            "images": self.unassigned_images(),
             "standalone_image_sections": [],
         }
         validate_output(response, self.contract)
@@ -91,7 +98,7 @@ class TestBoundaryDetection(unittest.TestCase):
         )
         response_for_missing_output = {
             "boundaries": ["page_023_s001"],
-            "images": [],
+            "images": self.unassigned_images(),
             "standalone_image_sections": [],
         }
         self.assertEqual(
@@ -115,19 +122,47 @@ class TestBoundaryDetection(unittest.TestCase):
                 {
                     "image_id": "page_023_i01",
                     "section_ids": ["page_023_s001", "page_023_s002"],
-                }
+                },
+                {"image_id": "page_023_i02", "section_ids": []},
             ],
             "standalone_image_sections": [],
         }
         self.assertEqual(validate_output(response, self.contract), response)
 
+    def test_missing_known_image_is_rejected(self):
+        response = {
+            "boundaries": [],
+            "images": [
+                {"image_id": "page_023_i01", "section_ids": ["page_023_s001"]}
+            ],
+            "standalone_image_sections": [],
+        }
+        with self.assertRaisesRegex(ValueError, "Missing image assignment"):
+            validate_output(response, self.contract)
+
     def test_standalone_image_section(self):
         response = {
             "boundaries": ["page_023_s001"],
-            "images": [],
+            "images": self.unassigned_images(),
             "standalone_image_sections": ["page_023_s002"],
         }
         self.assertEqual(validate_output(response, self.contract), response)
+
+    def test_deterministic_fallback_preserves_images_without_section_guesses(self):
+        output = deterministic_fallback(self.contract)
+
+        self.assertEqual(
+            output["images"],
+            [
+                {"image_id": "page_023_i01", "section_ids": []},
+                {"image_id": "page_023_i02", "section_ids": []},
+            ],
+        )
+        self.assertEqual(output["standalone_image_sections"], [])
+        self.assertEqual(validate_output(output, self.contract), output)
+
+        no_images = extract_contract(self.sections, 23, [])
+        self.assertEqual(deterministic_fallback(no_images)["images"], [])
 
     def test_long_chunks_get_boundaries_between_sections(self):
         long_sections = [
@@ -190,7 +225,7 @@ class TestBoundaryDetection(unittest.TestCase):
             captured["payload"] = payload
             return {
                 "boundaries": ["page_023_s002"],
-                "images": [],
+                "images": self.unassigned_images(),
                 "standalone_image_sections": [],
             }
 
@@ -223,7 +258,8 @@ class TestBoundaryDetection(unittest.TestCase):
                 {
                     "image_id": "page_023_i01",
                     "section_ids": ["page_023_s001", "page_023_s002"],
-                }
+                },
+                {"image_id": "page_023_i02", "section_ids": []},
             ],
             "standalone_image_sections": [],
         }
@@ -247,7 +283,13 @@ class TestBoundaryDetection(unittest.TestCase):
             )
             self.assertEqual(len(calls), 3)
             self.assertEqual(output["boundaries"], ["page_023_s001", "page_023_s002"])
-            self.assertEqual(output["images"], [])
+            self.assertEqual(
+                output["images"],
+                [
+                    {"image_id": "page_023_i01", "section_ids": []},
+                    {"image_id": "page_023_i02", "section_ids": []},
+                ],
+            )
             self.assertEqual(output["standalone_image_sections"], [])
             records = [
                 json.loads(line)
@@ -267,7 +309,7 @@ class TestBoundaryDetection(unittest.TestCase):
             if len(calls) == 2:
                 return {
                     "boundaries": ["page_023_s002"],
-                    "images": [],
+                    "images": self.unassigned_images(),
                     "standalone_image_sections": [],
                 }
             return "{}"
@@ -287,7 +329,7 @@ class TestBoundaryDetection(unittest.TestCase):
         def synthetic_api(prompt, payload):
             return {
                 "boundaries": ["page_023_s002"],
-                "images": [],
+                "images": self.unassigned_images(),
                 "standalone_image_sections": [],
             }
 

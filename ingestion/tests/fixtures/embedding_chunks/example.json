@@ -1,0 +1,14 @@
+{
+  "chunk_id": "chunk-0123456789abcdef0123",
+  "grade": "10",
+  "subject": "Физик",
+  "book_id": "258",
+  "page_start": 12,
+  "page_end": 12,
+  "section_ids": ["page_012_s001"],
+  "text": "Жишээ тайлбарын текст.",
+  "image_ids": ["page_012_i01"],
+  "image_paths": ["private/local/image.png"],
+  "source_url": "https://example.edu/book/page/12",
+  "source_urls": ["https://example.edu/book/page/12"]
+}

@@ -57,7 +57,6 @@ def submit_question(
                 "subject": subject,
             }
         )
-    st.session_state["question_input"] = cleaned_question
     request = TutorRequest(question=cleaned_question, grade=grade, subject=subject)
     try:
         with st.spinner(text(language, "preparing_answer")):
@@ -147,46 +146,56 @@ def main() -> None:
     st.markdown(
         """
         <style>
+        .block-container {
+            max-width: 48rem;
+            padding-top: 2rem;
+            padding-bottom: 2.25rem;
+        }
+        [data-testid="stHeading"]:first-of-type {
+            margin-bottom: 0.2rem;
+        }
+        .block-container h1 {
+            font-size: clamp(2.125rem, 5vw, 2.625rem);
+            line-height: 1.1;
+        }
+        .st-key-ui_language_option {
+            margin-bottom: 0;
+        }
         .st-key-ui_language_option [role="radiogroup"] {
             display: flex;
-            width: max-content;
+            flex-wrap: wrap;
             align-items: center;
-            gap: 0.15rem;
-            padding: 0.2rem;
-            border: 1px solid var(--border-color);
-            border-radius: 999px;
-            background: var(--secondary-background-color);
+            gap: 0.25rem 0.75rem;
         }
         .st-key-ui_language_option [role="radiogroup"] label {
             margin: 0;
-            padding: 0.25rem 0.8rem;
-            border-radius: 999px;
-            transition: background-color 120ms ease, color 120ms ease;
         }
-        .st-key-ui_language_option [role="radiogroup"] label > div:first-child {
-            width: 0;
-            height: 0;
-            margin: 0;
-            overflow: hidden;
-            opacity: 0;
+        .st-key-ui_language_option [role="radiogroup"] label:focus-within {
+            outline: 2px solid currentColor;
+            outline-offset: 3px;
+            border-radius: 0.25rem;
         }
-        .st-key-ui_language_option [role="radiogroup"] label:has(input:checked) {
-            background: var(--primary-color);
-            color: #fff;
-        }
-        .st-key-ui_language_option [role="radiogroup"] label:has(input:focus-visible) {
-            outline: 2px solid var(--primary-color);
+        .st-key-question_input textarea:focus-visible {
+            outline: 2px solid currentColor;
             outline-offset: 2px;
         }
-        .st-key-ui_language_option [role="radiogroup"] label:has(input:checked) p {
-            color: #fff;
+        @media (max-width: 40rem) {
+            .block-container {
+                padding: 1.5rem 1rem;
+            }
+            .block-container [data-testid="stHeading"]:first-of-type {
+                margin-top: 0;
+            }
+            .block-container h1 {
+                font-size: 2.125rem;
+            }
         }
         </style>
         """,
         unsafe_allow_html=True,
     )
     language_option = st.radio(
-        "🌐 Хэл / Language",
+        "Хэл / Language",
         ("Монгол", "English"),
         horizontal=True,
         key="ui_language_option",
@@ -195,12 +204,13 @@ def main() -> None:
         ENGLISH if language_option == "English" else MONGOLIAN
     )
     language = active_language()
-    st.title("📘 STEM2CONNECT")
+    st.title("STEM2CONNECT")
     st.caption(
         "Сурах бичигт тулгуурласан STEM асуулт, хариулт"
         if language == MONGOLIAN
         else "Textbook-based STEM questions and answers"
     )
+    st.info(text(language, "service_status"))
 
     left, right = st.columns(2)
     with left:
@@ -244,22 +254,27 @@ def main() -> None:
                     st.session_state["confirm_clear"] = False
                     st.rerun()
 
-    st.divider()
-    st.subheader(text(language, "conversation"))
-    render_conversation()
+    if st.session_state["messages"]:
+        st.divider()
+        st.header(text(language, "conversation"))
+        render_conversation()
+    else:
+        st.caption(text(language, "greeting"))
 
-    with st.form("question_form", clear_on_submit=False):
+    with st.form("question_form", clear_on_submit=False, border=True):
         st.text_area(
             text(language, "question"),
             key="question_input",
-            height=110,
+            height=96,
+            max_chars=2000,
             placeholder=text(language, "question_placeholder"),
+            help=text(language, "question_help"),
         )
+        if st.session_state.get("validation_error"):
+            st.warning(text(language, st.session_state["validation_error"]))
         submitted = st.form_submit_button(
             text(language, "submit_question"), type="primary"
         )
-    if st.session_state.get("validation_error"):
-        st.warning(text(language, st.session_state["validation_error"]))
     if submitted:
         submit_question(
             st.session_state.get("question_input", ""),

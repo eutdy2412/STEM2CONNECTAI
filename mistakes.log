@@ -219,3 +219,14 @@ The first draft of the download and save loop was reviewed and rated 4/10. The s
 - **Count from 0, and test slices on a short list.** (#4, #10)
 - **Know who does the work:** the browser, the server or my code. (#6, #16, #30, #31, #33)
 - **Small pieces, run often, then add failsafes.** (#22, #23)
+
+
+
+
+## Current source/data note
+
+- The maintained downloader uses Medle's GraphQL API and records page text,
+  image URLs, and downloaded image paths in page manifests.
+- The ingestion pipeline uses those manifests for sectioning, boundary
+  detection, chunk building, and embedding; the current pipeline does not
+  require rewriting the downloader.

@@ -7,7 +7,15 @@
 - **Not started**: verified absent.
 - If status cannot be verified, the item is written as **Proposed acceptance criteria** and is not assigned a status.
 
-The current app shell is a Streamlit prototype with Grade 10/11 and subject selectors, a Mongolian question composer, message rendering, and server-side response validation. The tutor backend is deliberately not connected, so live answers and RAG evidence are not yet available.
+The project has a local Streamlit UI (`app.py`/`tutor_app/`), a separate
+React/Vite browser frontend (`frontend/`), and a FastAPI service (`tutor_api/`).
+The Streamlit adapter is disconnected. The FastAPI code implements retrieval
+and generation, and the primary full-corpus text collection is
+integrity-verified current. The saved copy at
+`books timeline/Embedded files/chroma_full_corpus_gemini_embedding_2` has been
+verified equal to the primary across its six-file tree. Current-corpus answer
+quality is not verified; local health/catalog checks and index integrity do
+not establish live provider or retrieval quality.
 
 ## Must-have MVP
 
@@ -15,7 +23,7 @@ The current app shell is a Streamlit prototype with Grade 10/11 and subject sele
 
 - [ ] **Proposed acceptance:** one-screen flow: select grade and subject, enter a question, send it, read a Mongolian explanation, then inspect textbook evidence.
 - [x] **Partial — Grade support:** Grade 10 and Grade 11 are exposed as `10-р анги` and `11-р анги`.
-- [ ] **Partial — Subject support:** replace the existing subject lists with exactly these six subjects for both grades: Physics, Chemistry, Biology, Social Studies, Geography, History. Mongolian labels may be Физик, Хими, Биологи, Нийгэм судлал, Газарзүй, Түүх. Remove Mathematics (`Математик`) and no other subject.
+- [x] **Implemented — Subject support:** the UI/catalog contain exactly these six subjects for both grades: Physics, Chemistry, Biology, Social Studies, Geography, History. The UI contains no Mathematics (`Математик`).
 - [ ] **Partial — Composer:** provide a labeled, Mongolian-friendly question field, visible send action, blank/oversized-input validation, and predictable Enter/send behavior. Preserve the question after a failed request.
 - [ ] **Partial — Answers:** return an educational, step-by-step Mongolian answer even when the surrounding UI is in English. Do not give unsupported or fabricated claims.
 - [ ] **Partial — Context:** every request and visible student message must keep the selected grade and subject; changing a selector must affect the next request explicitly.
@@ -27,7 +35,7 @@ The current app shell is a Streamlit prototype with Grade 10/11 and subject sele
 - [ ] **Partial — Citation card:** show grade, subject, and exact page for every source; use the public textbook URL when available.
 - [ ] **Partial — Images:** open an expandable source image/diagram preview only for a valid public image URL; label it with the same source page.
 - [ ] **Partial — No private paths:** never expose server filesystem paths or private URLs in links or browser content.
-- [ ] **Not started — Live source grounding:** connect the server-side tutor adapter to validated retrieval and answer generation. The real service may not be considered connected until it returns textbook-backed answers.
+- [ ] **Partial — Live source grounding:** the FastAPI service implements retrieval and answer generation, and both the primary collection and saved copy are integrity-verified current. Validate live textbook-backed answers before claiming this requirement complete; the separate Streamlit adapter remains disconnected.
 - [ ] **Partial — No-source behavior:** a no-source response must show a Mongolian explanation that no reliable source was found and suggest rephrasing or changing grade/subject; it must not include a fabricated answer or citation.
 
 ### Required UI states
