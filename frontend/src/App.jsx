@@ -298,10 +298,8 @@ export default function App() {
   useEffect(() => {
     document.documentElement.lang = language;
     document.documentElement.dataset.theme = resolvedTheme;
-    document.title = activeChat?.messages.length
-      ? `${activeChat.title || t.newChat} — ${t.app}`
-      : t.app;
-  }, [language, resolvedTheme, activeChat?.id, activeChat?.title, activeChat?.messages.length, t]);
+    document.title = t.app;
+  }, [language, resolvedTheme, t]);
 
   useEffect(() => {
     const goOffline = () => setOnline(false);
