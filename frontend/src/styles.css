@@ -2066,19 +2066,17 @@ textarea:disabled {
   }
 
   .answer-mode-field {
-    width: 100%;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
+    width: auto;
+    align-items: center;
   }
 
   .answer-mode-control {
-    width: 100%;
+    width: auto;
   }
 
   .answer-mode-control button {
     min-height: 44px;
-    flex: 1;
+    flex: 0 0 auto;
   }
 
   .source-limit-control {

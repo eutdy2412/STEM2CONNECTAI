@@ -278,6 +278,26 @@ export default function App() {
   }, [fetchCatalog]);
 
   useEffect(() => {
+    const mobileViewport = window.matchMedia("(max-width: 767px)");
+    let focusFrame;
+    const updateSourcesVisibility = () => {
+      if (focusFrame !== undefined) {
+        window.cancelAnimationFrame(focusFrame);
+        focusFrame = undefined;
+      }
+      setSourcesOpen(!mobileViewport.matches);
+      if (mobileViewport.matches) {
+        focusFrame = window.requestAnimationFrame(() => sourceTriggerRef.current?.focus());
+      }
+    };
+    mobileViewport.addEventListener?.("change", updateSourcesVisibility);
+    return () => {
+      mobileViewport.removeEventListener?.("change", updateSourcesVisibility);
+      if (focusFrame !== undefined) window.cancelAnimationFrame(focusFrame);
+    };
+  }, []);
+
+  useEffect(() => {
     if (window.matchMedia("(min-width: 768px)").matches) composerRef.current?.focus();
   }, []);
 
@@ -321,6 +341,13 @@ export default function App() {
       window.removeEventListener("online", goOnline);
     };
   }, [showToast, t.backOnline]);
+
+  useLayoutEffect(() => {
+    const textarea = composerRef.current;
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`;
+  }, [draftValue]);
 
   useLayoutEffect(() => {
     if (!activeChat?.id) return;
@@ -1114,8 +1141,6 @@ export default function App() {
     } else {
       storeDraft(input.value);
     }
-    input.style.height = "auto";
-    input.style.height = `${Math.min(input.scrollHeight, 200)}px`;
   }
 
   async function copyAnswer(message) {

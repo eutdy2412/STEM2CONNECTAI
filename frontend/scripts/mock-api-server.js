@@ -117,6 +117,9 @@ async function streamAnswer(response, answer = "A sample answer based on the sel
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", `http://127.0.0.1:${port}`);
+  if (request.method === "GET" && url.pathname === "/api/health") {
+    return sendJson(response, 200, { status: "ok" });
+  }
   if (request.method === "GET" && url.pathname === "/api/catalog") {
     return sendJson(response, 200, catalog);
   }
