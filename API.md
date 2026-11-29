@@ -104,6 +104,13 @@ semantic review.
   each of grades 10 and 11), not 14. The API does not invent the two missing
   books. Official titles/editions are omitted because no authoritative local
   title/edition artifact was found.
+- `POST /api/questions/split` — accepts `question` (1–2,000 non-whitespace
+  characters) and `ui_language` (`en` or `mn`). The configured Gemini model
+  returns the original input as a single item when it identifies one question,
+  or separates the text into its original questions in order. More than 10
+  questions are rejected with `400` and `code:"too_many_questions"`; malformed
+  model output is not treated as a successful split. This extra model call
+  adds latency and provider usage to each new Textbook-mode submission.
 - `POST /api/chat` — accepts `chat_id`, `grade`, `subject_id`, `question`,
   `history` (only the latest ten messages are forwarded), `ui_language`, and
   `mode` (`textbook`, `general`, or `page_explain`; default `textbook`).
@@ -136,7 +143,9 @@ semantic review.
   page N` (or `Medle pages N–M` for a range); missing/invalid `page_start`
   remains unknown with `page_known:false`.
 
-Errors use `invalid`, `rate_limited` (with `retry_after` seconds), or `server`.
+Chat errors use `invalid`, `rate_limited` (with `retry_after` seconds), or
+`server`. The question-splitting route also uses `too_many_questions` for the
+10-question cap and may return `502` if the provider returns an unusable split.
 `API_CORS_ORIGINS` is a comma-separated allowlist; by default it permits the
 Vite development origins `http://localhost:5173` and
 `http://127.0.0.1:5173`. Configure the frontend's `VITE_API_BASE_URL` for the

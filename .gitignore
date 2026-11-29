@@ -5,8 +5,19 @@ ingestion/data/chroma/
 ingestion/data/chroma_full_corpus_gemini_embedding_2/
 ingestion/data/chroma_full_corpus_gemini_embedding_2.zip
 .external-data-ready-*
+ingestion/logs/
+ingestion/tests/output/
 venv/
 .venv/
+node_modules/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+dist/
+build/
+*.egg-info/
+.DS_Store
 ingestion/data/chapter_embedding_poc/
 .streamlit/secrets.toml
 

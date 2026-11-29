@@ -2,12 +2,12 @@
 
 ## Title
 
-STEM2CONNECT: Mongolian Textbook Tutor
+Сурах Бичиг AI
 
 ## One-line summary
 
-An exploration of how a Mongolian-language, grades 10–11 textbook tutor could
-ground student questions in selected textbook passages.
+Learn from your own textbook: a Mongolian-language tutor prototype for
+questions about selected Grade 10–11 textbooks.
 
 ## Problem and intended impact
 
@@ -41,10 +41,14 @@ grades 10 and 11—not 14 and not the full curriculum.
 - GitHub Copilot assisted with code development and documentation.
 
 Eleven pages (220 chunks) currently use deterministic fallback boundaries and
-are awaiting semantic review; these are not model-approved boundaries. The
-chat path has no live end-to-end answer-quality validation. Gemini 3.5
-Flash-Lite refers to selected boundary-detection work, not a verified tutor
-chat model.
+are awaiting semantic review; these are not model-approved boundaries. A
+curated live pilot found the expected page among returned sources in 50/50
+questions. A manual audit found the first claim supported by its cited excerpt
+in 48/48 completed answers; two requests failed before citation review. These
+are targeted pilot measurements, not general accuracy evidence. See
+[evaluation notes](docs/evaluation.md) for definitions and limitations.
+Gemini 3.5 Flash-Lite refers to selected boundary-detection work, not a
+verified tutor chat model.
 
 ## What was learned
 
@@ -72,13 +76,18 @@ confirmed before redistributing content or hosting the project.
 - Eleven pages (220 chunks) have deterministic fallback boundaries awaiting
   semantic review.
 - The index is text-only and contains zero image embeddings.
-- Live end-to-end answer quality has not been validated.
-- There is no hosted app and no demo video available yet.
+- Broader live answer quality and student learning outcomes have not been
+  validated.
+- The public frontend is available at
+  [stem2connectai-1.onrender.com](https://stem2connectai-1.onrender.com/);
+  a demo recording exists, but its public link is not published yet.
 
 ## Source code
 
-[GitHub repository (boundary-ai branch)](https://github.com/eutdy2412/STEM2CONNECTAI/tree/boundary-ai)
+[GitHub repository](https://github.com/eutdy2412/STEM2CONNECTAI)
 
 ## Demo
 
-No hosted demo or demo video is available yet.
+The live frontend is available at
+https://stem2connectai-1.onrender.com/. A demo recording exists, but its public
+link is not published yet.

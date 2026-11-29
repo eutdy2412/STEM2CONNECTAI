@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 440" role="img" aria-labelledby="title description">
+  <title id="title">Сурах Бичиг AI architecture</title>
+  <desc id="description">A learner uses the React frontend, which sends requests to FastAPI. FastAPI retrieves text from Chroma, optionally loads related page images, calls Gemini, and streams the answer and sources back to the frontend. Chat history stays in browser local storage.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#334155"/>
+    </marker>
+    <style>
+      .box { fill: #f8fafc; stroke: #334155; stroke-width: 2; rx: 12; }
+      .title { fill: #0f172a; font: 600 18px Arial, sans-serif; }
+      .detail { fill: #334155; font: 14px Arial, sans-serif; }
+      .arrow { stroke: #334155; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+      .note { fill: #475569; font: 13px Arial, sans-serif; }
+    </style>
+  </defs>
+  <rect x="30" y="115" width="170" height="100" class="box"/>
+  <text x="115" y="153" text-anchor="middle" class="title">Learner</text>
+  <text x="115" y="180" text-anchor="middle" class="detail">Question + choices</text>
+
+  <rect x="260" y="100" width="200" height="130" class="box"/>
+  <text x="360" y="143" text-anchor="middle" class="title">React / Vite</text>
+  <text x="360" y="172" text-anchor="middle" class="detail">UI + SSE rendering</text>
+  <text x="360" y="197" text-anchor="middle" class="detail">History in localStorage</text>
+
+  <rect x="530" y="100" width="190" height="130" class="box"/>
+  <text x="625" y="143" text-anchor="middle" class="title">FastAPI</text>
+  <text x="625" y="172" text-anchor="middle" class="detail">Filter + retrieve</text>
+  <text x="625" y="197" text-anchor="middle" class="detail">Validate + stream</text>
+
+  <rect x="820" y="30" width="240" height="100" class="box"/>
+  <text x="940" y="69" text-anchor="middle" class="title">Chroma text index</text>
+  <text x="940" y="96" text-anchor="middle" class="detail">Gemini Embedding 2 vectors</text>
+
+  <rect x="820" y="165" width="240" height="100" class="box"/>
+  <text x="940" y="204" text-anchor="middle" class="title">Local page assets</text>
+  <text x="940" y="231" text-anchor="middle" class="detail">Manifests + optional images</text>
+
+  <rect x="820" y="300" width="240" height="100" class="box"/>
+  <text x="940" y="339" text-anchor="middle" class="title">Gemini chat model</text>
+  <text x="940" y="366" text-anchor="middle" class="detail">Retrieved text + valid images</text>
+
+  <path d="M200 165 H260" class="arrow"/>
+  <path d="M460 165 H530" class="arrow"/>
+  <path d="M720 130 C760 130 770 80 820 80" class="arrow"/>
+  <path d="M720 165 H820" class="arrow"/>
+  <path d="M720 200 C765 200 765 350 820 350" class="arrow"/>
+  <path d="M820 110 C770 110 765 350 820 350" class="arrow"/>
+  <path d="M820 215 C770 215 765 350 820 350" class="arrow"/>
+  <path d="M530 220 C470 270 270 270 200 205" class="arrow"/>
+  <text x="335" y="294" text-anchor="middle" class="note">SSE: status, sources, answer</text>
+  <text x="550" y="420" text-anchor="middle" class="note">Text retrieval happens first; image context is optional and not vector-searched.</text>
+</svg>
