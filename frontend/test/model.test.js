@@ -414,6 +414,27 @@ test("API readiness retries temporary network errors and surfaces permanent resp
   );
 });
 
+test("API readiness keeps polling until the caller cancels", async () => {
+  const controller = new AbortController();
+  let attempts = 0;
+
+  await assert.rejects(
+    waitForApiReady({
+      signal: controller.signal,
+      fetchImpl: async () => {
+        attempts += 1;
+        return { ok: false, status: 503 };
+      },
+      wait: async (_delay, signal) => {
+        if (attempts === 3) controller.abort();
+        if (signal.aborted) throw signal.reason;
+      },
+    }),
+    { name: "AbortError" },
+  );
+  assert.equal(attempts, 3);
+});
+
 test("API readiness retries a health check that stalls until its per-check timeout", async () => {
   let attempts = 0;
   const waits = [];

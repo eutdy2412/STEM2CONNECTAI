@@ -32,7 +32,6 @@ import {
 const EMPTY_CATALOG = { grades: [] };
 const SOURCE_LIMIT_OPTIONS = [3, 5, 8, 10, 13, 15];
 const TUTORIAL_STEP_COUNT = 8;
-const API_READY_TIMEOUT_MS = 90000;
 const STREAM_INACTIVITY_TIMEOUT_MS = 30000;
 const WARMUP_MESSAGE_DELAY_MS = 8000;
 const AnswerRenderer = lazy(() => import("./AnswerRenderer.jsx"));
@@ -698,7 +697,6 @@ export default function App() {
     activeRequest.current = request;
     let receivedEvent = false;
     let terminalEvent = false;
-    let apiReady = false;
     const handleTimeout = () => {
       if (activeRequest.current !== request) return;
       activeRequest.current = null;
@@ -706,14 +704,13 @@ export default function App() {
       window.clearTimeout(request.warmupTimer);
       patchMessage(chat.id, messageId, {
         status: "error",
-        error: { code: "timeout", message: apiReady ? t.timeout : t.warmupTimeout },
+        error: { code: "timeout", message: t.timeout },
       });
       setRequestPending(false);
-      setSrAnnouncement(apiReady ? t.timeout : t.warmupTimeout);
+      setSrAnnouncement(t.timeout);
     };
-    request.timeout = createInactivityTimer(handleTimeout, API_READY_TIMEOUT_MS, window);
     request.warmupTimer = window.setTimeout(() => {
-      if (activeRequest.current !== request || apiReady) return;
+      if (activeRequest.current !== request) return;
       patchMessage(chat.id, messageId, { warmingUp: true });
     }, WARMUP_MESSAGE_DELAY_MS);
 
@@ -789,9 +786,7 @@ export default function App() {
         .slice(-10);
       await waitForApiReady({ signal: controller.signal });
       if (activeRequest.current !== request) return;
-      apiReady = true;
       window.clearTimeout(request.warmupTimer);
-      request.timeout.clear();
       request.timeout = createInactivityTimer(handleTimeout, STREAM_INACTIVITY_TIMEOUT_MS, window);
       patchMessage(chat.id, messageId, {
         warmingUp: false,
@@ -869,7 +864,7 @@ export default function App() {
       activeRequest.current = null;
       setSrAnnouncement(localizedError(code, t));
     } finally {
-      request.timeout.clear();
+      request.timeout?.clear();
       window.clearTimeout(request.warmupTimer);
       if (activeRequest.current === request) {
         activeRequest.current = null;
