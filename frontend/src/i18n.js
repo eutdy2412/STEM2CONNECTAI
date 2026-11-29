@@ -1,6 +1,6 @@
 export const COPY = {
   en: {
-    app: "Textbook Tutor",
+    app: "Сурах Бичиг AI",
     newChat: "New chat",
     history: "Chat history",
     searchChats: "Search chats",
@@ -146,7 +146,7 @@ export const COPY = {
     imagesTextOnlyInvalid: "Associated diagrams could not be read; this answer uses textbook text only.",
     imagesTextOnlyLimit: "Associated diagrams exceeded size limits; this answer uses textbook text only.",
     about: "About",
-    aboutTitle: "About Textbook Tutor",
+    aboutTitle: "About Сурах Бичиг AI",
     aboutText: "Choose Textbook mode and a grade and subject for source-backed textbook answers, or General mode for broader questions. Textbook answers show the Medle page labels and passages used, so you can check the source yourself.",
     language: "Interface language",
     theme: "Theme",
@@ -158,7 +158,7 @@ export const COPY = {
     startedGeneral: "Preparing a general answer",
   },
   mn: {
-    app: "Сурах бичгийн туслах",
+    app: "Сурах Бичиг AI",
     newChat: "Шинэ чат",
     history: "Чатын түүх",
     searchChats: "Чат хайх",
@@ -304,7 +304,7 @@ export const COPY = {
     imagesTextOnlyInvalid: "Холбоотой зургийг уншиж чадсангүй. Энэ хариулт зөвхөн сурах бичгийн текстэд тулгуурлав.",
     imagesTextOnlyLimit: "Холбоотой зураг хэмжээний хязгаараас хэтэрсэн. Энэ хариулт зөвхөн сурах бичгийн текстэд тулгуурлав.",
     about: "Тухай",
-    aboutTitle: "Сурах бичгийн туслахын тухай",
+    aboutTitle: "Сурах Бичиг AI-ийн тухай",
     aboutText: "Сурах бичгээс эшлэлтэй хариулт авахын тулд сурах бичгийн горим болон анги, хичээлээ сонгоно уу. Өргөн хүрээний ерөнхий асуултад ерөнхий горимыг сонгож болно. Сурах бичгийн хариултад ашигласан Medle хуудасны тэмдэглэгээ, хэсгийг харуулна.",
     language: "Интерфэйсийн хэл",
     theme: "Өнгөний горим",

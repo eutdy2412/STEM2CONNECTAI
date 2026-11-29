@@ -1,4 +1,4 @@
-# Textbook Tutor frontend
+# Сурах Бичиг AI frontend
 
 This React/Vite app uses the browser-facing API. It does not contain or request
 provider credentials.
