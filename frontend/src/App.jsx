@@ -1790,7 +1790,7 @@ function HistoryPanel({
   return (
     <nav ref={ref} className={`history-panel ${collapsed && !drawer ? "is-collapsed" : ""} ${drawer ? "is-drawer" : ""}`} aria-label={t.history}>
       <div className="history-brand">
-        <span className="brand-mark" aria-hidden="true"><Icon name="book" size={19} /></span>
+        <img className="brand-mark" src="/logo.png" alt="" />
         {!collapsed || drawer ? <span className="brand-name">{t.app}</span> : null}
         <button
           type="button"

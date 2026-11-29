@@ -229,6 +229,8 @@ textarea:disabled {
 .brand-mark {
   width: 34px;
   height: 34px;
+  background: transparent;
+  object-fit: cover;
 }
 
 .brand-name {
