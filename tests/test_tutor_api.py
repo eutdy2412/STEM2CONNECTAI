@@ -520,6 +520,26 @@ class TutorApiTests(unittest.TestCase):
         self.assertIsNotNone(models.split_config.response_schema)
         self.assertTrue(client.closed)
 
+    def test_question_splitter_keeps_multiple_choice_options_with_their_questions(self):
+        backend, models, _client = self._real_backend()
+        questions = [
+            "What is force?\nA) A push or pull\nB) A type of energy",
+            "Which is a unit of energy?\nA) Newton\nB) Joule",
+        ]
+        models.split_response = json.dumps({"questions": questions})
+
+        result = asyncio.run(
+            backend.split_questions(
+                "1. What is force?\nA) A push or pull\nB) A type of energy\n"
+                "2. Which is a unit of energy?\nA) Newton\nB) Joule"
+            )
+        )
+
+        self.assertEqual(result, questions)
+        instruction = models.split_config.system_instruction
+        self.assertIn("answer choice", instruction)
+        self.assertIn("attached to the question", instruction)
+
     def test_question_splitter_returns_original_for_single_question(self):
         backend, models, _client = self._real_backend()
         models.split_response = json.dumps({"questions": ["Reworded question?"]})
