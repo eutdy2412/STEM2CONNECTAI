@@ -682,6 +682,10 @@ class TutorApiTests(unittest.TestCase):
         self.assertIn("[4] Chunk starting on page 44.", prompt)
         self.assertNotIn("Not a requested page.", prompt)
         self.assertNotIn("Gravity", prompt)
+        self.assertIn(
+            "the selected Medle page or range is sufficient topic context",
+            models.config.system_instruction,
+        )
         self.assertEqual(
             next(event["data"]["text"] for event in events if event["event"] == "delta"),
             "The page explains force [2].",
