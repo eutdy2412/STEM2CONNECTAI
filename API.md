@@ -117,6 +117,11 @@ semantic review.
   question text. Page explanations use the regular source citations
   and answer validation; if no matching page chunks exist, the API returns
   `not_found`.
+  When the current question and recent chat history do not identify a topic,
+  the tutor returns one concise clarification question instead of guessing.
+  In textbook mode, empty retrieval is checked by the chat model to distinguish
+  an unclear request from a clear question unsupported by the retrieved book;
+  empty page-explanation ranges remain `not_found`.
   The response is SSE: `status` (`searching`, then `writing`), `sources`,
   optional `image_status`, `delta`, and `done` (`done` or `not_found`), or a
   machine-readable `error`.

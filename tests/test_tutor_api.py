@@ -936,13 +936,92 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(events[-1]["data"]["status"], "not_found")
         self.assertNotIn("delta", [event["event"] for event in events])
 
-    def test_no_matching_passages_returns_not_found_without_calling_chat_model(self):
+    def test_underspecified_question_without_passages_requests_clarification(self):
         collection = FakeCollection(records=[])
-        backend, models, _client = self._real_backend(collection=collection)
+        backend, models, _client = self._real_backend(
+            collection=collection,
+            answer="CLARIFICATION: Which topic would you like me to explain?",
+        )
+        request = SimpleNamespace(
+            mode="textbook",
+            question="Explain me this topic.",
+            grade=10,
+            ui_language="en",
+            history=[],
+        )
+        events = asyncio.run(self._collect_request(backend, request))
+        self.assertEqual(events[-1]["data"]["status"], "done")
+        self.assertEqual(events[1]["data"], {"sources": []})
+        delta = next(event["data"]["text"] for event in events if event["event"] == "delta")
+        self.assertEqual(delta, "Which topic would you like me to explain?")
+        self.assertNotIn("CLARIFICATION:", delta)
+        self.assertIsNotNone(models.contents)
+        self.assertIn("recent conversation", models.config.system_instruction)
+
+    def test_clear_question_without_passages_remains_not_found(self):
+        collection = FakeCollection(records=[])
+        backend, models, _client = self._real_backend(
+            collection=collection,
+            answer="NOT_FOUND",
+        )
         events = asyncio.run(self._collect(backend))
         self.assertEqual(events[-1]["data"]["status"], "not_found")
         self.assertEqual(events[1]["data"], {"sources": []})
+        self.assertIsNotNone(models.contents)
+        self.assertNotIn("delta", [event["event"] for event in events])
+
+    def test_invalid_clarification_without_passages_fails_closed_as_not_found(self):
+        collection = FakeCollection(records=[])
+        backend, _models, _client = self._real_backend(
+            collection=collection,
+            answer="CLARIFICATION: This is probably about force.",
+        )
+        events = asyncio.run(self._collect(backend))
+        self.assertEqual(events[-1]["data"]["status"], "not_found")
+        self.assertNotIn("delta", [event["event"] for event in events])
+
+    def test_page_explain_without_passages_still_returns_not_found_without_chat_call(self):
+        collection = FakeCollection(records=[])
+        backend, models, _client = self._real_backend(collection=collection)
+        request = SimpleNamespace(
+            mode="page_explain",
+            question="Explain the content on Medle page 10.",
+            page_start=10,
+            page_end=10,
+            grade=10,
+            ui_language="en",
+            history=[],
+        )
+        events = asyncio.run(self._collect_request(backend, request))
+        self.assertEqual(events[-1]["data"]["status"], "not_found")
         self.assertIsNone(models.contents)
+
+    def test_clarification_from_retrieved_text_does_not_require_a_citation(self):
+        backend, models, _client = self._real_backend(
+            answer="CLARIFICATION: Which part of force do you mean?"
+        )
+        events = asyncio.run(self._collect(backend))
+        self.assertEqual(events[-1]["data"]["status"], "done")
+        delta = next(event["data"]["text"] for event in events if event["event"] == "delta")
+        self.assertEqual(delta, "Which part of force do you mean?")
+        self.assertNotIn("CLARIFICATION:", delta)
+        self.assertIn("do not guess from retrieved excerpts", models.config.system_instruction)
+
+    def test_general_mode_can_ask_for_clarification(self):
+        backend, models, _client = self._real_backend(
+            answer="CLARIFICATION: Which topic do you mean?"
+        )
+        request = SimpleNamespace(
+            question="Explain this topic.",
+            ui_language="en",
+            history=[],
+            mode="general",
+        )
+        events = asyncio.run(self._collect_request(backend, request))
+        delta = next(event["data"]["text"] for event in events if event["event"] == "delta")
+        self.assertEqual(delta, "Which topic do you mean?")
+        self.assertIn("in English", models.config.system_instruction)
+        self.assertIn("do not guess what", models.config.system_instruction)
 
     def test_general_mode_skips_retrieval_and_streams_uncited_answer(self):
         backend, models, _client = self._real_backend(answer="Gravity attracts masses [1].")
@@ -984,6 +1063,7 @@ class TutorApiTests(unittest.TestCase):
         self.assertIn("current follow-up: Explain that again.", models.embedding_input)
         self.assertEqual(models.contents[0]["parts"][0]["text"], "What is force?")
         self.assertEqual(models.contents[1]["role"], "model")
+        self.assertIn("recent conversation", models.config.system_instruction)
         self.assertEqual(events[-1]["data"]["status"], "done")
 
     def test_rate_limit_has_retry_after_and_provider_errors_are_not_success_responses(self):
