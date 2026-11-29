@@ -105,7 +105,18 @@ semantic review.
   books. Official titles/editions are omitted because no authoritative local
   title/edition artifact was found.
 - `POST /api/chat` — accepts `chat_id`, `grade`, `subject_id`, `question`,
-  `history` (only the latest ten messages are forwarded), and `ui_language`.
+  `history` (only the latest ten messages are forwarded), `ui_language`, and
+  `mode` (`textbook`, `general`, or `page_explain`; default `textbook`).
+  `page_explain` additionally requires a positive integer `page_start`; optional
+  `page_end` defaults to the start page. The inclusive range is limited to 20
+  pages. It resolves the same selected grade/subject/book as Textbook mode,
+  loads only indexed chunks whose Medle reader page ranges overlap the
+  requested range, and attaches only images from those chunks that are inside
+  the requested page range. Earlier chat messages are not included in
+  page-explanation generation. It does not interpret page numbers in free-form
+  question text. Page explanations use the regular source citations
+  and answer validation; if no matching page chunks exist, the API returns
+  `not_found`.
   The response is SSE: `status` (`searching`, then `writing`), `sources`,
   optional `image_status`, `delta`, and `done` (`done` or `not_found`), or a
   machine-readable `error`.
@@ -128,8 +139,8 @@ API origin in its environment; do not bake credentials into browser code.
 
 ## Render deployment
 
-Render is the selected host, but the service is not deployed yet. Create a
-Python Web Service from the `image-feature-web-dev` branch with:
+Render is the selected host, but the preview service is not deployed yet.
+Create a Python Web Service from the `experiments/tutor-capabilities` branch with:
 
 ```text
 Build command: pip install -r requirements.txt

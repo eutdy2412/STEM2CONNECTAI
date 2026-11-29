@@ -245,19 +245,21 @@ class TutorBackend:
             and not isinstance(page_start, bool)
             and page_start > 0
         ):
-            source["page"] = str(page_start)
-            source["page_known"] = True
-            page_label = f"Medle page {page_start}"
             page_end = metadata.get("page_end")
-            if (
+            valid_page_end = page_end is None or (
                 isinstance(page_end, int)
                 and not isinstance(page_end, bool)
                 and page_end >= page_start
-            ):
-                source["page_end"] = str(page_end)
-                if page_end > page_start:
-                    page_label = f"Medle pages {page_start}–{page_end}"
-            source["page_label"] = page_label
+            )
+            if valid_page_end:
+                source["page"] = str(page_start)
+                source["page_known"] = True
+                page_label = f"Medle page {page_start}"
+                if page_end is not None:
+                    source["page_end"] = str(page_end)
+                    if page_end > page_start:
+                        page_label = f"Medle pages {page_start}–{page_end}"
+                source["page_label"] = page_label
         source_url = public_web_url(metadata.get("source_url"))
         if source_url:
             source["source_url"] = source_url
@@ -570,6 +572,82 @@ class TutorBackend:
                 sources.append(source)
         return sources
 
+    async def _retrieve_page(
+        self,
+        page_start: int,
+        page_end: int,
+        grade: str,
+        subject: Mapping[str, Any],
+        collection: Any,
+    ) -> list[dict[str, Any]]:
+        where = {
+            "$and": [
+                {"grade": grade},
+                {"subject": subject["source_subject"]},
+                {"book_id": str(subject["book_id"])},
+                {"page_start": {"$lte": page_end}},
+                {
+                    "$or": [
+                        {"page_end": {"$gte": page_start}},
+                        {"page_start": {"$gte": page_start}},
+                    ]
+                },
+            ]
+        }
+        result = await asyncio.to_thread(
+            collection.get,
+            where=where,
+            include=["documents", "metadatas"],
+        )
+        records = []
+        ids = result.get("ids") or []
+        documents = result.get("documents") or []
+        metadatas = result.get("metadatas") or []
+        expected_subject = subject["source_subject"]
+        expected_book = str(subject["book_id"])
+        for chunk_id, document, metadata in zip(ids, documents, metadatas):
+            if (
+                not isinstance(chunk_id, str)
+                or not isinstance(document, str)
+                or not document.strip()
+                or not isinstance(metadata, Mapping)
+                or metadata.get("grade") != grade
+                or metadata.get("subject") != expected_subject
+                or str(metadata.get("book_id")) != expected_book
+            ):
+                continue
+            chunk_start = metadata.get("page_start")
+            chunk_end = metadata.get("page_end", chunk_start)
+            if (
+                isinstance(chunk_start, bool)
+                or not isinstance(chunk_start, int)
+                or chunk_start < 1
+                or isinstance(chunk_end, bool)
+                or not isinstance(chunk_end, int)
+                or chunk_end < chunk_start
+                or chunk_start > page_end
+                or chunk_end < page_start
+            ):
+                continue
+            records.append((chunk_start, chunk_id, document, metadata))
+
+        records.sort(key=lambda record: (record[0], record[1]))
+        sources = []
+        for _page, chunk_id, document, metadata in records:
+            source = self._source(chunk_id, metadata, document, len(sources) + 1)
+            if source:
+                page_image_ids = []
+                for image_id in source.get("_image_ids", []):
+                    image_match = IMAGE_ID_PATTERN.fullmatch(image_id)
+                    if (
+                        image_match is not None
+                        and page_start <= int(image_match.group(1)) <= page_end
+                    ):
+                        page_image_ids.append(image_id)
+                source["_image_ids"] = page_image_ids
+                sources.append(source)
+        return sources
+
     @staticmethod
     def _contents(
         history: Sequence[Any],
@@ -622,6 +700,7 @@ class TutorBackend:
     ) -> AsyncIterator[dict[str, Any]]:
         language = request.ui_language
         general_mode = getattr(request, "mode", "textbook") == "general"
+        page_explain_mode = getattr(request, "mode", "textbook") == "page_explain"
         yield {"event": "status", "data": {"stage": "searching"}}
 
         client = None
@@ -651,15 +730,24 @@ class TutorBackend:
                     language="English" if language == "en" else "Mongolian"
                 )
             else:
-                sources = await self._retrieve(
-                    request.question,
-                    request.history,
-                    str(request.grade),
-                    subject,
-                    collection,
-                    client,
-                    getattr(request, "source_limit", self.top_k),
-                )
+                if page_explain_mode:
+                    sources = await self._retrieve_page(
+                        request.page_start,
+                        request.page_end,
+                        str(request.grade),
+                        subject,
+                        collection,
+                    )
+                else:
+                    sources = await self._retrieve(
+                        request.question,
+                        request.history,
+                        str(request.grade),
+                        subject,
+                        collection,
+                        client,
+                        getattr(request, "source_limit", self.top_k),
+                    )
                 images_by_source, image_status = await asyncio.to_thread(
                     self._load_source_images, sources
                 )
@@ -691,7 +779,7 @@ class TutorBackend:
                     for source_number, source_images in images_by_source.items()
                 }
                 contents = self._contents(
-                    request.history,
+                    () if page_explain_mode else request.history,
                     request.question,
                     sources,
                     image_parts,

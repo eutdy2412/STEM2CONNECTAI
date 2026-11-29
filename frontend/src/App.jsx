@@ -9,6 +9,8 @@ import {
   MAX_QUESTION_LENGTH,
   normalizeChatTitle,
   nonEmptyChats,
+  pageExplainRequest,
+  pageExplainRetryTarget,
   persistedChatState,
   readSavedState,
   renameActionForKey,
@@ -582,27 +584,41 @@ export default function App() {
 
   async function sendQuestion(
     rawQuestion,
-    { retryMessageId = "", mode = answerMode, sourceLimit: requestedSourceLimit = sourceLimit } = {},
+    {
+      retryMessageId = "",
+      mode = answerMode,
+      sourceLimit: requestedSourceLimit = sourceLimit,
+      pageTarget = null,
+      grade: requestedGrade = currentGrade,
+      subjectId: requestedSubjectId = visibleSubjectId,
+    } = {},
   ) {
     const question = rawQuestion.trim();
-    const needsBook = mode === "textbook";
+    const needsBook = mode !== "general";
     if (
       !question ||
       question.length > MAX_QUESTION_LENGTH ||
       !activeChat ||
-      (needsBook && (!currentGrade || !visibleSubjectId)) ||
+      (needsBook && (!requestedGrade || !requestedSubjectId)) ||
+      (mode === "page_explain" && !pageTarget) ||
       !online ||
       currentCooldownSeconds > 0 ||
       activeRequest.current
     ) return;
     const chat = activeChat;
     const messageId = retryMessageId || createId();
+    const pageTargetFields = mode === "page_explain" ? {
+      pageTarget,
+      targetGrade: String(requestedGrade),
+      targetSubjectId: requestedSubjectId,
+    } : {};
     const userMessage = {
       id: createId(),
       role: "user",
       text: question,
       mode,
       sourceLimit: requestedSourceLimit,
+      ...pageTargetFields,
       createdAt: Date.now(),
     };
     let historyMessages = chat.messages;
@@ -619,6 +635,7 @@ export default function App() {
         question,
         mode,
         sourceLimit: requestedSourceLimit,
+        ...pageTargetFields,
       });
     } else {
       const answerMessage = {
@@ -628,6 +645,7 @@ export default function App() {
         question,
         mode,
         sourceLimit: requestedSourceLimit,
+        ...pageTargetFields,
         text: "",
         sources: [],
         imageStatus: null,
@@ -736,9 +754,13 @@ export default function App() {
       const response = await postChat({
         chat_id: chat.id,
         ...(needsBook ? {
-          grade: Number.isNaN(Number(currentGrade)) ? currentGrade : Number(currentGrade),
-          subject_id: visibleSubjectId,
+          grade: Number.isNaN(Number(requestedGrade)) ? requestedGrade : Number(requestedGrade),
+          subject_id: requestedSubjectId,
           source_limit: requestedSourceLimit,
+        } : {}),
+        ...(mode === "page_explain" ? {
+          page_start: pageTarget.page_start,
+          page_end: pageTarget.page_end,
         } : {}),
         mode,
         question,
@@ -917,10 +939,30 @@ export default function App() {
   function retryMessage(message) {
     const wait = Math.max(0, Math.ceil(((message.error?.retryAt ?? 0) - clock) / 1000));
     if (wait > 0) return;
+    const pageTarget = pageExplainRetryTarget(message);
+    if (message.mode === "page_explain" && !pageTarget) return;
     sendQuestion(message.question, {
       retryMessageId: message.id,
       mode: message.mode ?? "textbook",
       sourceLimit: message.sourceLimit ?? 5,
+      ...(pageTarget ?? {}),
+    });
+  }
+
+  function explainSourcePage(source) {
+    const pageTarget = pageExplainRequest(source, language);
+    if (!pageTarget) return;
+    const grade = String(source.grade ?? "");
+    const gradeEntry = grades.find((entry) => String(entry.grade) === grade);
+    const subject = gradeEntry?.subjects?.find(
+      (item) => String(item.book_id ?? "") === String(source.book_id ?? ""),
+    );
+    if (!subject) return;
+    sendQuestion(pageTarget.question, {
+      mode: "page_explain",
+      pageTarget,
+      grade,
+      subjectId: subject.subject_id,
     });
   }
 
@@ -1416,6 +1458,8 @@ export default function App() {
             return next;
           })}
           onCopy={copyReference}
+          onExplainPage={explainSourcePage}
+          isGenerating={isGenerating}
           t={t}
           selectedBookLabel={selectedBookLabel}
         />
@@ -1846,6 +1890,8 @@ function SourcesPanel({
   expandedSources,
   onToggleExpanded,
   onCopy,
+  onExplainPage,
+  isGenerating,
   t,
   selectedBookLabel,
 }) {
@@ -1918,6 +1964,7 @@ function SourcesPanel({
           sources.map((source) => {
             const label = sourcePageLabel(source, language);
             const sourceUrl = safeSourceUrl(source.source_url);
+            const pageTarget = pageExplainRequest(source, language);
             const id = `${selectedMessage.id}-${source.n}`;
             const excerpt = typeof source.excerpt === "string" ? source.excerpt : "";
             const expanded = expandedSources.has(id);
@@ -1937,6 +1984,18 @@ function SourcesPanel({
                   <a className="source-book-link" href={sourceUrl} target="_blank" rel="noopener noreferrer">
                     {t.openBookInMedle}
                   </a>
+                )}
+                {pageTarget && (
+                  <button
+                    className="source-book-link explain-page-button"
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => onExplainPage(source)}
+                  >
+                    {pageTarget.page_end > pageTarget.page_start
+                      ? t.explainThesePages
+                      : t.explainThisPage}
+                  </button>
                 )}
                 {excerpt && (
                   <div className={`source-excerpt ${expanded ? "is-expanded" : ""}`}>

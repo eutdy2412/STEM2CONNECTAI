@@ -64,6 +64,45 @@ export function sourcePageLabel(source, language = "en") {
   return source.page_label === expected ? source.page_label : unknown;
 }
 
+export function pageExplainRequest(source, language = "en") {
+  if (source?.page_known !== true) return null;
+  const start = exactPageNumber(source.page);
+  if (!start) return null;
+  let end = start;
+  if (source.page_end !== null && source.page_end !== undefined) {
+    end = exactPageNumber(source.page_end);
+    if (!end || end < start || end - start > 19) return null;
+  }
+  const pageLabel = end > start
+    ? `Medle pages ${start}–${end}`
+    : `Medle page ${start}`;
+  if (source.page_label !== pageLabel) return null;
+  const pages = end > start ? `${start}–${end}` : `${start}`;
+  return {
+    question: language === "mn"
+      ? `Medle-ийн ${pages}-р хуудсан дахь агуулгыг тайлбарлана уу.`
+      : `Explain the content on Medle page${end > start ? "s" : ""} ${pages}.`,
+    page_start: start,
+    page_end: end,
+  };
+}
+
+export function pageExplainRetryTarget(message) {
+  if (
+    message?.mode !== "page_explain"
+    || typeof message.targetGrade !== "string"
+    || !message.targetGrade.trim()
+    || typeof message.targetSubjectId !== "string"
+    || !message.targetSubjectId.trim()
+    || !message.pageTarget
+  ) return null;
+  return {
+    pageTarget: message.pageTarget,
+    grade: message.targetGrade,
+    subjectId: message.targetSubjectId,
+  };
+}
+
 export function safeSourceUrl(value) {
   if (typeof value !== "string") return "";
   try {
@@ -81,6 +120,12 @@ export function sourceQuestion(message) {
 function positivePage(value) {
   const number = Number(value);
   return Number.isInteger(number) && number > 0 ? number : null;
+}
+
+function exactPageNumber(value) {
+  if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : null;
 }
 
 export function sourceCatalogLabel(source, catalog, language = "en") {

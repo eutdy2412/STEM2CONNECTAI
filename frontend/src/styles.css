@@ -1513,6 +1513,19 @@ textarea:disabled {
   text-decoration: underline;
 }
 
+.explain-page-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+
+.explain-page-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 .tutorial-card {
   position: relative;
   z-index: 9;

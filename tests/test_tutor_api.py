@@ -83,23 +83,50 @@ class FakeCollection:
             }
         ]
         self.query_args = None
+        self.get_args = None
 
     def query(self, **kwargs):
         self.query_args = kwargs
-        records = [
-            record
-            for record in self.records
-            if all(
-                record["metadata"].get(key) == value
-                for clause in kwargs["where"]["$and"]
-                for key, value in clause.items()
-            )
-        ]
+        records = self._matching_records(kwargs["where"])
         return {
             "ids": [[record["id"] for record in records]],
             "documents": [[record["document"] for record in records]],
             "metadatas": [[record["metadata"] for record in records]],
         }
+
+    def get(self, **kwargs):
+        self.get_args = kwargs
+        records = self._matching_records(kwargs["where"])
+        return {
+            "ids": [record["id"] for record in records],
+            "documents": [record["document"] for record in records],
+            "metadatas": [record["metadata"] for record in records],
+        }
+
+    def _matching_records(self, where):
+        return [
+            record
+            for record in self.records
+            if self._matches_where(record["metadata"], where)
+        ]
+
+    @classmethod
+    def _matches_where(cls, metadata, clause):
+        if "$and" in clause:
+            return all(cls._matches_where(metadata, item) for item in clause["$and"])
+        if "$or" in clause:
+            return any(cls._matches_where(metadata, item) for item in clause["$or"])
+        for key, condition in clause.items():
+            value = metadata.get(key)
+            if isinstance(condition, dict):
+                operator, expected = next(iter(condition.items()))
+                if operator == "$gte" and not (isinstance(value, (int, float)) and value >= expected):
+                    return False
+                if operator == "$lte" and not (isinstance(value, (int, float)) and value <= expected):
+                    return False
+            elif value != condition:
+                return False
+        return True
 
 
 class FakeModels:
@@ -359,6 +386,45 @@ class TutorApiTests(unittest.TestCase):
         invalid_mode = client.post("/api/chat", json={**REQUEST, "mode": "other"})
         self.assertEqual(invalid_mode.status_code, 422)
 
+    def test_page_explain_api_requires_and_forwards_a_valid_page_range(self):
+        backend = StubBackend()
+        client = TestClient(create_app(backend))
+        page_request = {
+            **REQUEST,
+            "mode": "page_explain",
+            "page_start": 42,
+            "page_end": 44,
+        }
+        response = client.post("/api/chat", json=page_request)
+        self.assertEqual(response.status_code, 200)
+        request, subject = backend.received
+        self.assertEqual(request.mode, "page_explain")
+        self.assertEqual((request.page_start, request.page_end), (42, 44))
+        self.assertEqual(subject["book_id"], "258")
+        same_page = client.post(
+            "/api/chat",
+            json={
+                **REQUEST,
+                "mode": "page_explain",
+                "page_start": 42,
+            },
+        )
+        self.assertEqual(same_page.status_code, 200)
+        self.assertEqual((backend.received[0].page_start, backend.received[0].page_end), (42, 42))
+
+        for invalid in (
+            {
+                **{key: value for key, value in page_request.items() if key != "page_start"},
+                "question": "Explain page 42.",
+            },
+            {**page_request, "page_start": True},
+            {**page_request, "page_start": 0},
+            {**page_request, "page_end": 41},
+            {**page_request, "page_end": 62},
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(client.post("/api/chat", json=invalid).status_code, 422)
+
     def _real_backend(
         self,
         answer="Newton's first law applies [1].",
@@ -516,6 +582,165 @@ class TutorApiTests(unittest.TestCase):
         self.assertIsNone(source["page_label"])
         self.assertEqual(source["page_kind"], "medle_reader_label")
         self.assertEqual(source["excerpt"], "Text with no indexed page metadata.")
+
+    def test_source_with_invalid_page_range_stays_unknown(self):
+        collection = FakeCollection([
+            {
+                "id": "invalid-range",
+                "document": "Text with inconsistent page metadata.",
+                "metadata": {
+                    "grade": "10",
+                    "subject": "Физик",
+                    "book_id": "258",
+                    "page_start": 42,
+                    "page_end": 41,
+                },
+            }
+        ])
+        backend, _models, _client = self._real_backend(collection=collection)
+        events = asyncio.run(self._collect(backend))
+        source = next(
+            event["data"]["sources"][0]
+            for event in events
+            if event["event"] == "sources"
+        )
+        self.assertFalse(source["page_known"])
+        self.assertIsNone(source["page"])
+        self.assertIsNone(source["page_end"])
+        self.assertIsNone(source["page_label"])
+
+    def test_page_explain_retrieves_only_overlapping_chunks_from_the_selected_book(self):
+        def record(chunk_id, start, end, text, *, grade="10", subject="Физик", book_id="258"):
+            return {
+                "id": chunk_id,
+                "document": text,
+                "metadata": {
+                    "grade": grade,
+                    "subject": subject,
+                    "book_id": book_id,
+                    "page_start": start,
+                    "page_end": end,
+                },
+            }
+
+        single_page_without_end = record("no-end-page-43", 43, 43, "Single page without end.")
+        del single_page_without_end["metadata"]["page_end"]
+        collection = FakeCollection([
+            record("overlap-before", 40, 42, "Chunk ending on page 42."),
+            record("overlap-middle", 43, 43, "Only page 43."),
+            single_page_without_end,
+            record("overlap-after", 44, 46, "Chunk starting on page 44."),
+            record("outside", 45, 46, "Not a requested page."),
+            record("wrong-grade", 43, 43, "Wrong grade.", grade="11"),
+            record("wrong-subject", 43, 43, "Wrong subject.", subject="Хими"),
+            record("wrong-book", 43, 43, "Wrong book.", book_id="999"),
+            record("unknown-page", None, None, "No page metadata."),
+        ])
+        backend, models, _client = self._real_backend(
+            collection=collection,
+            answer="The page explains force [2].",
+        )
+        request = SimpleNamespace(
+            mode="page_explain",
+            question="Explain the content on Medle pages 42–44.",
+            page_start=42,
+            page_end=44,
+            grade=10,
+            ui_language="en",
+            history=[
+                SimpleNamespace(role="user", text="What is gravity?"),
+                SimpleNamespace(role="assistant", text="Gravity attracts masses."),
+            ],
+            source_limit=5,
+        )
+        events = asyncio.run(self._collect_request(backend, request))
+        self.assertEqual(collection.query_args, None)
+        page_filter = collection.get_args["where"]["$and"]
+        self.assertEqual(page_filter[:3], [
+            {"grade": "10"}, {"subject": "Физик"}, {"book_id": "258"}
+        ])
+        self.assertEqual(page_filter[3:], [
+            {"page_start": {"$lte": 44}},
+            {"$or": [
+                {"page_end": {"$gte": 42}},
+                {"page_start": {"$gte": 42}},
+            ]},
+        ])
+        self.assertIsNone(models.embedding_input)
+        self.assertEqual(len(models.contents), 1)
+        source_event = next(event for event in events if event["event"] == "sources")
+        sources = source_event["data"]["sources"]
+        self.assertEqual(
+            [source["source_id"] for source in sources],
+            ["overlap-before", "no-end-page-43", "overlap-middle", "overlap-after"],
+        )
+        self.assertEqual([source["n"] for source in sources], [1, 2, 3, 4])
+        prompt = models.contents[-1]["parts"][0]["text"]
+        self.assertIn("[1] Chunk ending on page 42.", prompt)
+        self.assertIn("[2] Single page without end.", prompt)
+        self.assertIn("[3] Only page 43.", prompt)
+        self.assertIn("[4] Chunk starting on page 44.", prompt)
+        self.assertNotIn("Not a requested page.", prompt)
+        self.assertNotIn("Gravity", prompt)
+        self.assertEqual(
+            next(event["data"]["text"] for event in events if event["event"] == "delta"),
+            "The page explains force [2].",
+        )
+
+    def test_page_explain_preserves_required_citation_validation(self):
+        backend, models, _client = self._real_backend(answer="This explanation has no citation.")
+        request = SimpleNamespace(
+            mode="page_explain",
+            question="Explain this page.",
+            page_start=42,
+            page_end=43,
+            grade=10,
+            ui_language="en",
+            history=[],
+        )
+        events = asyncio.run(self._collect_request(backend, request))
+        self.assertEqual(events[-1]["event"], "error")
+        self.assertFalse(any(event["event"] == "delta" for event in events))
+
+    def test_page_explain_uses_only_images_inside_the_requested_page_range(self):
+        image_ids = ["page_042_i01", "page_045_i01"]
+        root = self._image_root(image_ids[:1], self._png_bytes)
+        collection = FakeCollection([
+            {
+                "id": "overlapping-chunk",
+                "document": "Text from pages 42 through 45.",
+                "metadata": {
+                    "grade": "10",
+                    "subject": "Физик",
+                    "book_id": "258",
+                    "page_start": 42,
+                    "page_end": 45,
+                    "image_ids_json": json.dumps(image_ids),
+                },
+            }
+        ])
+        backend, models, _client = self._real_backend(
+            collection=collection,
+            image_root=root,
+        )
+        request = SimpleNamespace(
+            mode="page_explain",
+            question="Explain the content on Medle page 42.",
+            page_start=42,
+            page_end=42,
+            grade=10,
+            ui_language="en",
+            history=[],
+        )
+        events = asyncio.run(self._collect_request(backend, request))
+        image_status = next(event for event in events if event["event"] == "image_status")
+        self.assertEqual(image_status["data"], {"status": "used", "count": 1})
+        image_parts = [
+            part for part in models.contents[-1]["parts"]
+            if getattr(part, "inline_data", None) is not None
+        ]
+        self.assertEqual(len(image_parts), 1)
+        self.assertEqual(image_parts[0].inline_data.data, self._png_bytes())
 
     def test_associated_images_are_sent_with_their_source_and_preserve_citations(self):
         image_ids = ["page_042_i01"]

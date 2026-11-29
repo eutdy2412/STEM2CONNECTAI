@@ -5,6 +5,8 @@ import {
   groupChatsByActivity,
   normalizeChatTitle,
   nonEmptyChats,
+  pageExplainRequest,
+  pageExplainRetryTarget,
   persistedChatState,
   readSavedState,
   renameActionForKey,
@@ -16,7 +18,7 @@ import {
   validCitationNumbers,
 } from "../src/model.js";
 import { apiUrl, createInactivityTimer, decodeSSEFrame, splitSSEFrames } from "../src/api.js";
-import { imageStatusWarning } from "../src/i18n.js";
+import { COPY, imageStatusWarning } from "../src/i18n.js";
 import { scrollBehaviorForMotion } from "../src/motion.js";
 
 test("reduced motion makes scroll changes instant", () => {
@@ -51,6 +53,57 @@ test("Medle reader labels distinguish unknown pages and ranges", () => {
   assert.equal(
     sourcePageLabel({ page_known: true, page: "0" }, "mn"),
     "Хуудас тодорхойгүй",
+  );
+});
+
+test("page-explain request targets only a verified exact Medle page or range", () => {
+  assert.equal(COPY.en.explainThisPage, "Explain this page");
+  assert.equal(COPY.mn.explainThisPage, "Энэ хуудсыг тайлбарлах");
+  assert.equal(COPY.en.explainThesePages, "Explain these pages");
+  assert.equal(COPY.mn.explainThesePages, "Эдгээр хуудсыг тайлбарлах");
+  assert.deepEqual(
+    pageExplainRequest({
+      page_known: true,
+      page: "42",
+      page_label: "Medle page 42",
+    }),
+    {
+      question: "Explain the content on Medle page 42.",
+      page_start: 42,
+      page_end: 42,
+    },
+  );
+  assert.deepEqual(
+    pageExplainRequest({
+      page_known: true,
+      page: "42",
+      page_end: "43",
+      page_label: "Medle pages 42–43",
+    }, "mn"),
+    {
+      question: "Medle-ийн 42–43-р хуудсан дахь агуулгыг тайлбарлана уу.",
+      page_start: 42,
+      page_end: 43,
+    },
+  );
+  assert.equal(pageExplainRequest({ page_known: false, page: "42" }), null);
+  assert.equal(
+    pageExplainRequest({
+      page_known: true,
+      page: "42",
+      page_end: "bad",
+      page_label: "Medle page 42",
+    }),
+    null,
+  );
+  assert.equal(
+    pageExplainRequest({
+      page_known: true,
+      page: "42",
+      page_end: "62",
+      page_label: "Medle pages 42–62",
+    }),
+    null,
   );
 });
 
@@ -193,6 +246,45 @@ test("saved in-flight answers become stopped after a reload", () => {
   });
   assert.equal(saved.chats[0].messages[0].status, "stopped");
   assert.equal(saved.chats[0].messages[0].text, "Partial");
+});
+
+test("page-explain retry restores its original book after a selection change and reload", () => {
+  const pageTarget = {
+    question: "Explain the content on Medle pages 42–43.",
+    page_start: 42,
+    page_end: 43,
+  };
+  const saved = readSavedState({
+    getItem: () => JSON.stringify({
+      chats: [{
+        id: "c1",
+        grade: "11",
+        subjectId: "grade-11-book-269",
+        draft: "",
+        messages: [{
+          id: "a1",
+          role: "assistant",
+          status: "error",
+          mode: "page_explain",
+          question: pageTarget.question,
+          pageTarget,
+          targetGrade: "10",
+          targetSubjectId: "grade-10-book-258",
+        }],
+      }],
+    }),
+  });
+  assert.equal(saved.chats[0].messages[0].mode, "page_explain");
+  assert.deepEqual(saved.chats[0].messages[0].pageTarget, pageTarget);
+  assert.deepEqual(pageExplainRetryTarget(saved.chats[0].messages[0]), {
+    pageTarget,
+    grade: "10",
+    subjectId: "grade-10-book-258",
+  });
+  assert.equal(pageExplainRetryTarget({
+    mode: "page_explain",
+    pageTarget,
+  }), null);
 });
 
 test("SSE inactivity timer restarts after activity and clears on completion", () => {

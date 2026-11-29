@@ -29,13 +29,15 @@ class HistoryMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     chat_id: str = Field(min_length=1, max_length=128)
-    mode: Literal["textbook", "general"] = "textbook"
+    mode: Literal["textbook", "general", "page_explain"] = "textbook"
     grade: Union[int, str, None] = None
     subject_id: Union[str, None] = Field(default=None, min_length=1, max_length=128)
     question: str = Field(min_length=1, max_length=2000)
     history: list[HistoryMessage] = Field(default_factory=list)
     ui_language: Literal["en", "mn"] = "mn"
     source_limit: int = Field(default=5, ge=3, le=15)
+    page_start: Union[int, None] = None
+    page_end: Union[int, None] = None
 
     @validator("grade", pre=True)
     def valid_grade(cls, value: Any) -> Any:
@@ -47,13 +49,33 @@ class ChatRequest(BaseModel):
             raise ValueError("Choose a valid grade.")
         return value
 
+    @validator("page_start", "page_end", pre=True)
+    def valid_page(cls, value: Any) -> Any:
+        if value is None:
+            return value
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError("Choose a valid textbook page.")
+        return value
+
     @root_validator(skip_on_failure=True)
     def textbook_requires_grade_and_subject(cls, values: dict[str, Any]) -> dict[str, Any]:
-        if values.get("mode", "textbook") == "textbook":
+        mode = values.get("mode", "textbook")
+        if mode in {"textbook", "page_explain"}:
             if values.get("grade") is None:
                 raise ValueError("Choose a valid grade.")
             if values.get("subject_id") is None:
                 raise ValueError("Choose a valid subject.")
+        page_start = values.get("page_start")
+        page_end = values.get("page_end")
+        if mode == "page_explain":
+            if page_start is None:
+                raise ValueError("A known textbook page is required.")
+            if page_end is None:
+                values["page_end"] = page_start
+            elif page_end < page_start or page_end - page_start > 19:
+                raise ValueError("Choose a valid textbook page range.")
+        elif page_start is not None or page_end is not None:
+            raise ValueError("Page targets are only valid for page explanations.")
         return values
 
     @validator("question")
@@ -146,7 +168,7 @@ def create_app(backend: Any | None = None) -> FastAPI:
     @app.post("/api/chat")
     async def chat(payload: ChatRequest) -> Any:
         subject = None
-        if payload.mode == "textbook":
+        if payload.mode in {"textbook", "page_explain"}:
             grade = str(payload.grade).strip()
             if not grade.isdecimal():
                 return _error("invalid", "Choose a grade available in the catalog.", 400)
