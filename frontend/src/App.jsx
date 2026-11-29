@@ -1,5 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { consumeSSE, createInactivityTimer, loadCatalog, postChat } from "./api.js";
+import {
+  consumeSSE,
+  createInactivityTimer,
+  loadCatalog,
+  postChat,
+  waitForApiReady,
+} from "./api.js";
 import { getCopy, imageStatusWarning } from "./i18n.js";
 import { scrollBehaviorForMotion } from "./motion.js";
 import {
@@ -25,6 +31,9 @@ import {
 const EMPTY_CATALOG = { grades: [] };
 const SOURCE_LIMIT_OPTIONS = [3, 5, 8, 10, 13, 15];
 const TUTORIAL_STEP_COUNT = 8;
+const API_READY_TIMEOUT_MS = 90000;
+const STREAM_INACTIVITY_TIMEOUT_MS = 30000;
+const WARMUP_MESSAGE_DELAY_MS = 8000;
 const AnswerRenderer = lazy(() => import("./AnswerRenderer.jsx"));
 
 function initialState() {
@@ -576,8 +585,9 @@ export default function App() {
     if (!request) return;
     activeRequest.current = null;
     request.timeout?.clear();
+    window.clearTimeout(request.warmupTimer);
     request.controller.abort();
-    patchMessage(request.chatId, request.messageId, { status: "stopped" });
+    patchMessage(request.chatId, request.messageId, { status: "stopped", warmingUp: false });
     setRequestPending(false);
     setSrAnnouncement(t.stopped);
   }
@@ -628,6 +638,8 @@ export default function App() {
       historyMessages = chat.messages.slice(0, userIndex < 0 ? aiIndex : userIndex);
       patchMessage(chat.id, retryMessageId, {
         status: "searching",
+        warmingUp: false,
+        statusStartedAt: Date.now(),
         text: "",
         sources: [],
         error: null,
@@ -642,6 +654,8 @@ export default function App() {
         id: messageId,
         role: "assistant",
         status: mode === "general" ? "writing" : "searching",
+        warmingUp: false,
+        statusStartedAt: Date.now(),
         question,
         mode,
         sourceLimit: requestedSourceLimit,
@@ -666,21 +680,28 @@ export default function App() {
     requestAnimationFrame(() => messagesRef.current?.scrollTo({ top: messagesRef.current.scrollHeight }));
 
     const controller = new AbortController();
-    const request = { controller, chatId: chat.id, messageId, timeout: null };
+    const request = { controller, chatId: chat.id, messageId, timeout: null, warmupTimer: null };
     activeRequest.current = request;
     let receivedEvent = false;
     let terminalEvent = false;
-    request.timeout = createInactivityTimer(() => {
+    let apiReady = false;
+    const handleTimeout = () => {
       if (activeRequest.current !== request) return;
       activeRequest.current = null;
       controller.abort();
+      window.clearTimeout(request.warmupTimer);
       patchMessage(chat.id, messageId, {
         status: "error",
-        error: { code: "timeout", message: t.timeout },
+        error: { code: "timeout", message: apiReady ? t.timeout : t.warmupTimeout },
       });
       setRequestPending(false);
-      setSrAnnouncement(t.timeout);
-    }, 30000, window);
+      setSrAnnouncement(apiReady ? t.timeout : t.warmupTimeout);
+    };
+    request.timeout = createInactivityTimer(handleTimeout, API_READY_TIMEOUT_MS, window);
+    request.warmupTimer = window.setTimeout(() => {
+      if (activeRequest.current !== request || apiReady) return;
+      patchMessage(chat.id, messageId, { warmingUp: true });
+    }, WARMUP_MESSAGE_DELAY_MS);
 
     const handleEvent = (event) => {
       if (activeRequest.current !== request) return false;
@@ -691,6 +712,7 @@ export default function App() {
         if (data.stage === "writing" || data.stage === "searching") {
           patchMessage(chat.id, messageId, {
             status: mode === "general" ? "writing" : data.stage,
+            statusStartedAt: Date.now(),
           });
         }
       } else if (event.event === "sources") {
@@ -751,6 +773,16 @@ export default function App() {
         .filter((message) => ["user", "assistant"].includes(message.role) && message.text)
         .map((message) => ({ role: message.role, text: message.text }))
         .slice(-10);
+      await waitForApiReady({ signal: controller.signal });
+      if (activeRequest.current !== request) return;
+      apiReady = true;
+      window.clearTimeout(request.warmupTimer);
+      request.timeout.clear();
+      request.timeout = createInactivityTimer(handleTimeout, STREAM_INACTIVITY_TIMEOUT_MS, window);
+      patchMessage(chat.id, messageId, {
+        warmingUp: false,
+        statusStartedAt: Date.now(),
+      });
       const response = await postChat({
         chat_id: chat.id,
         ...(needsBook ? {
@@ -824,6 +856,7 @@ export default function App() {
       setSrAnnouncement(localizedError(code, t));
     } finally {
       request.timeout.clear();
+      window.clearTimeout(request.warmupTimer);
       if (activeRequest.current === request) {
         activeRequest.current = null;
         setRequestPending(false);
@@ -1210,12 +1243,20 @@ export default function App() {
                       <div className="assistant-avatar" aria-hidden="true"><Icon name="book" size={16} /></div>
                       <div className="assistant-content">
                         <span className="visually-hidden">{t.tutor}: </span>
-                        {message.status === "searching" && !message.text && (
+                        {message.warmingUp && ["searching", "writing"].includes(message.status) && (
+                          <div className="status-searching" role="status">
+                            <span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>
+                            <span>{t.wakingUp}</span>
+                          </div>
+                        )}
+                        {!message.warmingUp && message.status === "searching" && !message.text && (
                           <div className="status-searching" aria-hidden="true">
                             <span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>
                             <span>{message.mode === "general"
                               ? t.startedGeneral
-                              : Date.now() - message.createdAt > 8000 ? t.stillSearching : t.searching}</span>
+                              : Date.now() - (message.statusStartedAt ?? message.createdAt) > 8000
+                                ? t.stillSearching
+                                : t.searching}</span>
                           </div>
                         )}
                         {message.text && (
@@ -1232,7 +1273,7 @@ export default function App() {
                             {message.status === "writing" && <span className="typing-cursor" aria-hidden="true">▍</span>}
                           </div>
                         )}
-                        {message.status === "writing" && !message.text && (
+                        {!message.warmingUp && message.status === "writing" && !message.text && (
                           <div className="status-writing" role="status">
                             {message.mode === "general" ? t.startedGeneral : t.writing}
                           </div>

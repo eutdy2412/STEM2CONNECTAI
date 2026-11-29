@@ -17,7 +17,13 @@ import {
   sourceQuestion,
   validCitationNumbers,
 } from "../src/model.js";
-import { apiUrl, createInactivityTimer, decodeSSEFrame, splitSSEFrames } from "../src/api.js";
+import {
+  apiUrl,
+  createInactivityTimer,
+  decodeSSEFrame,
+  splitSSEFrames,
+  waitForApiReady,
+} from "../src/api.js";
 import { COPY, imageStatusWarning } from "../src/i18n.js";
 import { scrollBehaviorForMotion } from "../src/motion.js";
 
@@ -317,4 +323,85 @@ test("SSE inactivity timer restarts after activity and clears on completion", ()
 test("API URLs support an optional base URL without embedding credentials", () => {
   assert.equal(apiUrl("/api/catalog", "https://api.example/"), "https://api.example/api/catalog");
   assert.equal(apiUrl("api/chat", ""), "/api/chat");
+});
+
+test("API readiness retries temporary failures every five seconds until ready", async () => {
+  const requests = [];
+  const waits = [];
+  const responses = [
+    { ok: false, status: 503 },
+    { ok: false, status: 502 },
+    { ok: true, status: 200, json: async () => ({ status: "ok" }) },
+  ];
+
+  await waitForApiReady({
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      return responses.shift();
+    },
+    wait: async (delay) => waits.push(delay),
+  });
+
+  assert.deepEqual(requests.map(({ url }) => url), ["/api/health", "/api/health", "/api/health"]);
+  assert.deepEqual(waits, [5000, 5000]);
+  assert.equal(requests[0].options.headers.Accept, "application/json");
+});
+
+test("API readiness retries temporary network errors and surfaces permanent responses", async () => {
+  const waits = [];
+  let attempts = 0;
+  await waitForApiReady({
+    fetchImpl: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new TypeError("Network unavailable");
+      return { ok: true, status: 200, json: async () => ({ status: "ok" }) };
+    },
+    wait: async (delay) => waits.push(delay),
+  });
+  assert.equal(attempts, 2);
+  assert.deepEqual(waits, [5000]);
+
+  await assert.rejects(
+    waitForApiReady({
+      fetchImpl: async () => ({ ok: false, status: 404 }),
+      wait: async () => assert.fail("A permanent response must not be retried"),
+    }),
+    /HTTP 404/,
+  );
+
+  await assert.rejects(
+    waitForApiReady({
+      fetchImpl: async () => { throw new Error("Unexpected health-check failure"); },
+      wait: async () => assert.fail("Unexpected errors must not be retried"),
+    }),
+    /Unexpected health-check failure/,
+  );
+});
+
+test("API readiness retries a health check that stalls until its per-check timeout", async () => {
+  let attempts = 0;
+  const waits = [];
+  let firstSignalAborted = false;
+
+  await waitForApiReady({
+    pollIntervalMs: 20,
+    requestTimeoutMs: 5,
+    wait: async (delay) => waits.push(delay),
+    fetchImpl: async (_url, { signal }) => {
+      attempts += 1;
+      if (attempts === 1) {
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => {
+            firstSignalAborted = true;
+            reject(Object.assign(new Error("Health check timed out"), { name: "AbortError" }));
+          }, { once: true });
+        });
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "ok" }) };
+    },
+  });
+
+  assert.equal(firstSignalAborted, true);
+  assert.equal(attempts, 2);
+  assert.ok(waits[0] >= 0 && waits[0] < 20);
 });

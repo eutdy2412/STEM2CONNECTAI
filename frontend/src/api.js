@@ -15,6 +15,78 @@ export function createInactivityTimer(callback, delay, scheduler = globalThis) {
   return { reset, clear };
 }
 
+function waitForRetry(delay, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+      return;
+    }
+
+    const finish = () => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    };
+    const timerId = globalThis.setTimeout(finish, delay);
+    const abort = () => {
+      globalThis.clearTimeout(timerId);
+      signal.removeEventListener("abort", abort);
+      reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+  });
+}
+
+export async function waitForApiReady({
+  signal,
+  fetchImpl = globalThis.fetch,
+  wait = waitForRetry,
+  pollIntervalMs = 5000,
+  requestTimeoutMs = 4500,
+} = {}) {
+  while (true) {
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+    }
+
+    let response;
+    const checkStartedAt = Date.now();
+    const checkController = new AbortController();
+    const checkTimeout = globalThis.setTimeout(() => checkController.abort(), requestTimeoutMs);
+    const abortCheck = () => checkController.abort(signal.reason);
+    signal?.addEventListener("abort", abortCheck, { once: true });
+    try {
+      response = await fetchImpl(
+        apiUrl("/api/health"),
+        {
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+          signal: checkController.signal,
+        },
+      );
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (!(error instanceof TypeError) && error?.name !== "AbortError") throw error;
+    } finally {
+      globalThis.clearTimeout(checkTimeout);
+      signal?.removeEventListener("abort", abortCheck);
+    }
+
+    if (response?.ok) {
+      const payload = await response.json();
+      if (payload?.status !== "ok") {
+        throw new Error("The health endpoint returned an unexpected response.");
+      }
+      return;
+    }
+
+    if (response && response.status < 500) {
+      throw new Error(`The health endpoint returned HTTP ${response.status}.`);
+    }
+    const nextCheckDelay = Math.max(0, pollIntervalMs - (Date.now() - checkStartedAt));
+    await wait(nextCheckDelay, signal);
+  }
+}
+
 export function apiUrl(path, baseUrl = configuredBaseUrl) {
   const base = baseUrl.replace(/\/+$/, "");
   const route = path.startsWith("/") ? path : `/${path}`;
