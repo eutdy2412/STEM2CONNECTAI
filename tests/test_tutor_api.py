@@ -683,7 +683,12 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("Not a requested page.", prompt)
         self.assertNotIn("Gravity", prompt)
         self.assertIn(
-            "the selected Medle page or range is sufficient topic context",
+            "The selected Medle page or range is the topic scope",
+            models.config.system_instruction,
+        )
+        self.assertNotIn("CLARIFICATION:", models.config.system_instruction)
+        self.assertIn(
+            "include at least one citation marker in the answer",
             models.config.system_instruction,
         )
         self.assertEqual(
