@@ -1,6 +1,14 @@
 export const STORAGE_KEY = "textbook-tutor:state:v1";
 export const MAX_QUESTION_LENGTH = 2000;
 
+const PAGE_CUE = String.raw`(?:\bpages?\b|\bhuud[a-z]*\b|хууд[^\s.,!?;:]*)`;
+const PAGE_RANGE = String.raw`(\d+)(?:\s*(?:[-–—]|to|through)\s*(\d+))?`;
+const PAGE_ORDINAL = String.raw`(?:\s*[-–—]?\s*(?:st|nd|rd|th|r|р))?`;
+const PAGE_RANGE_PATTERNS = [
+  new RegExp(`${PAGE_RANGE}${PAGE_ORDINAL}\\s*${PAGE_CUE}`, "iu"),
+  new RegExp(`${PAGE_CUE}\\s*(?:no\\.?\\s*)?${PAGE_RANGE}`, "iu"),
+];
+
 export function createId() {
   return globalThis.crypto?.randomUUID?.() ??
     `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -84,6 +92,27 @@ export function pageExplainRequest(source, language = "en") {
       : `Explain the content on Medle page${end > start ? "s" : ""} ${pages}.`,
     page_start: start,
     page_end: end,
+  };
+}
+
+export function parseExplicitPageRange(question) {
+  if (typeof question !== "string") return null;
+  const normalized = question.toLowerCase();
+  const match = PAGE_RANGE_PATTERNS
+    .map((pattern) => normalized.match(pattern))
+    .find(Boolean);
+  if (!match) return null;
+
+  const pageStart = Number(match[1]);
+  const pageEnd = Number(match[2] ?? match[1]);
+  return {
+    page_start: pageStart,
+    page_end: pageEnd,
+    valid: Number.isSafeInteger(pageStart)
+      && Number.isSafeInteger(pageEnd)
+      && pageStart > 0
+      && pageEnd >= pageStart
+      && pageEnd - pageStart <= 19,
   };
 }
 

@@ -15,6 +15,7 @@ import {
   MAX_QUESTION_LENGTH,
   normalizeChatTitle,
   nonEmptyChats,
+  parseExplicitPageRange,
   pageExplainRequest,
   pageExplainRetryTarget,
   persistedChatState,
@@ -604,21 +605,34 @@ export default function App() {
     } = {},
   ) {
     const question = rawQuestion.trim();
-    const needsBook = mode !== "general";
+    const detectedPageRange = mode === "textbook" ? parseExplicitPageRange(question) : null;
+    if (detectedPageRange && !detectedPageRange.valid) {
+      showToast(t.invalidPageRange);
+      setSrAnnouncement(t.invalidPageRange);
+      return;
+    }
+    const requestMode = detectedPageRange ? "page_explain" : mode;
+    const requestPageTarget = detectedPageRange
+      ? {
+        page_start: detectedPageRange.page_start,
+        page_end: detectedPageRange.page_end,
+      }
+      : pageTarget;
+    const needsBook = requestMode !== "general";
     if (
       !question ||
       question.length > MAX_QUESTION_LENGTH ||
       !activeChat ||
       (needsBook && (!requestedGrade || !requestedSubjectId)) ||
-      (mode === "page_explain" && !pageTarget) ||
+      (requestMode === "page_explain" && !requestPageTarget) ||
       !online ||
       currentCooldownSeconds > 0 ||
       activeRequest.current
     ) return;
     const chat = activeChat;
     const messageId = retryMessageId || createId();
-    const pageTargetFields = mode === "page_explain" ? {
-      pageTarget,
+    const pageTargetFields = requestMode === "page_explain" ? {
+      pageTarget: requestPageTarget,
       targetGrade: String(requestedGrade),
       targetSubjectId: requestedSubjectId,
     } : {};
@@ -626,7 +640,7 @@ export default function App() {
       id: createId(),
       role: "user",
       text: question,
-      mode,
+      mode: requestMode,
       sourceLimit: requestedSourceLimit,
       ...pageTargetFields,
       createdAt: Date.now(),
@@ -645,7 +659,7 @@ export default function App() {
         error: null,
         imageStatus: null,
         question,
-        mode,
+        mode: requestMode,
         sourceLimit: requestedSourceLimit,
         ...pageTargetFields,
       });
@@ -653,11 +667,11 @@ export default function App() {
       const answerMessage = {
         id: messageId,
         role: "assistant",
-        status: mode === "general" ? "writing" : "searching",
+        status: requestMode === "general" ? "writing" : "searching",
         warmingUp: false,
         statusStartedAt: Date.now(),
         question,
-        mode,
+        mode: requestMode,
         sourceLimit: requestedSourceLimit,
         ...pageTargetFields,
         text: "",
@@ -674,7 +688,7 @@ export default function App() {
       setDraft("");
     }
     setSelectedMessageId(messageId);
-    setSrAnnouncement(mode === "general" ? t.startedGeneral : t.started);
+    setSrAnnouncement(requestMode === "general" ? t.startedGeneral : t.started);
     setRequestPending(true);
     setAtBottom(true);
     requestAnimationFrame(() => messagesRef.current?.scrollTo({ top: messagesRef.current.scrollHeight }));
@@ -711,7 +725,7 @@ export default function App() {
       if (event.event === "status") {
         if (data.stage === "writing" || data.stage === "searching") {
           patchMessage(chat.id, messageId, {
-            status: mode === "general" ? "writing" : data.stage,
+            status: requestMode === "general" ? "writing" : data.stage,
             statusStartedAt: Date.now(),
           });
         }
@@ -790,11 +804,11 @@ export default function App() {
           subject_id: requestedSubjectId,
           source_limit: requestedSourceLimit,
         } : {}),
-        ...(mode === "page_explain" ? {
-          page_start: pageTarget.page_start,
-          page_end: pageTarget.page_end,
+        ...(requestMode === "page_explain" ? {
+          page_start: requestPageTarget.page_start,
+          page_end: requestPageTarget.page_end,
         } : {}),
-        mode,
+        mode: requestMode,
         question,
         history,
         ui_language: language,
@@ -1227,7 +1241,12 @@ export default function App() {
                         <span className="message-mode">
                           {message.mode === "general"
                             ? t.generalMode
-                            : t.textbookModeWithSources(message.sourceLimit ?? 5)}
+                            : message.mode === "page_explain"
+                              ? t.pageExplainMode(
+                                message.pageTarget?.page_start,
+                                message.pageTarget?.page_end,
+                              )
+                              : t.textbookModeWithSources(message.sourceLimit ?? 5)}
                         </span>
                         <p>{message.text}</p>
                       </div>

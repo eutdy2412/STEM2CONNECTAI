@@ -5,6 +5,7 @@ import {
   groupChatsByActivity,
   normalizeChatTitle,
   nonEmptyChats,
+  parseExplicitPageRange,
   pageExplainRequest,
   pageExplainRetryTarget,
   persistedChatState,
@@ -110,6 +111,41 @@ test("page-explain request targets only a verified exact Medle page or range", (
       page_label: "Medle pages 42–62",
     }),
     null,
+  );
+});
+
+test("explicit page-range requests detect romanized Mongolian, Cyrillic, and English", () => {
+  assert.deepEqual(
+    parseExplicitPageRange("nomnii 54-59r huudsiig tailbarla"),
+    { page_start: 54, page_end: 59, valid: true },
+  );
+  assert.deepEqual(
+    parseExplicitPageRange("Номын 54–59-р хуудсыг тайлбарла"),
+    { page_start: 54, page_end: 59, valid: true },
+  );
+  assert.deepEqual(
+    parseExplicitPageRange("Explain pages 54 to 59"),
+    { page_start: 54, page_end: 59, valid: true },
+  );
+  assert.deepEqual(
+    parseExplicitPageRange("Explain page 54"),
+    { page_start: 54, page_end: 54, valid: true },
+  );
+  assert.equal(parseExplicitPageRange("Explain the 54–59 year trend"), null);
+});
+
+test("explicit page-range requests reject invalid or oversized ranges", () => {
+  assert.deepEqual(
+    parseExplicitPageRange("Explain pages 0–59"),
+    { page_start: 0, page_end: 59, valid: false },
+  );
+  assert.deepEqual(
+    parseExplicitPageRange("54-75r huudsiig tailbarla"),
+    { page_start: 54, page_end: 75, valid: false },
+  );
+  assert.deepEqual(
+    parseExplicitPageRange("Explain pages 59-54"),
+    { page_start: 59, page_end: 54, valid: false },
   );
 });
 
