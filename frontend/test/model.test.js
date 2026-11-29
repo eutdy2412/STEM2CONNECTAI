@@ -416,6 +416,26 @@ test("API readiness retries temporary failures every five seconds until ready", 
   assert.equal(requests[0].options.headers.Accept, "application/json");
 });
 
+test("API readiness stops after the configured number of checks", async () => {
+  const waits = [];
+  let attempts = 0;
+
+  await assert.rejects(
+    waitForApiReady({
+      maxAttempts: 2,
+      fetchImpl: async () => {
+        attempts += 1;
+        return { ok: false, status: 503 };
+      },
+      wait: async (delay) => waits.push(delay),
+    }),
+    /after 2 checks/,
+  );
+
+  assert.equal(attempts, 2);
+  assert.deepEqual(waits, [5000]);
+});
+
 test("API readiness retries temporary network errors and surfaces permanent responses", async () => {
   const waits = [];
   let attempts = 0;

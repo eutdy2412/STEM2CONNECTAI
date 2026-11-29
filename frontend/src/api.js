@@ -42,8 +42,11 @@ export async function waitForApiReady({
   wait = waitForRetry,
   pollIntervalMs = 5000,
   requestTimeoutMs = 4500,
+  maxAttempts = Number.POSITIVE_INFINITY,
 } = {}) {
-  while (true) {
+  let attempts = 0;
+  while (attempts < maxAttempts) {
+    attempts += 1;
     if (signal?.aborted) {
       throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
     }
@@ -83,8 +86,9 @@ export async function waitForApiReady({
       throw new Error(`The health endpoint returned HTTP ${response.status}.`);
     }
     const nextCheckDelay = Math.max(0, pollIntervalMs - (Date.now() - checkStartedAt));
-    await wait(nextCheckDelay, signal);
+    if (attempts < maxAttempts) await wait(nextCheckDelay, signal);
   }
+  throw new Error(`The health endpoint did not become ready after ${maxAttempts} checks.`);
 }
 
 export function apiUrl(path, baseUrl = configuredBaseUrl) {

@@ -31,6 +31,7 @@ import {
 } from "./model.js";
 
 const EMPTY_CATALOG = { grades: [] };
+const CATALOG_API_READY_MAX_ATTEMPTS = 12;
 const SOURCE_LIMIT_OPTIONS = [3, 5, 8, 10, 13, 15];
 const TUTORIAL_STEP_COUNT = 8;
 const STREAM_INACTIVITY_TIMEOUT_MS = 30000;
@@ -254,6 +255,7 @@ export default function App() {
     setCatalogLoading(true);
     setCatalogError(false);
     try {
+      await waitForApiReady({ signal, maxAttempts: CATALOG_API_READY_MAX_ATTEMPTS });
       const response = await loadCatalog({ signal });
       if (!response.ok) throw new Error("catalog");
       const data = await response.json();
