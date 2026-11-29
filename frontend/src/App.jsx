@@ -4,6 +4,7 @@ import {
   createInactivityTimer,
   loadCatalog,
   postChat,
+  postQuestionSplit,
   waitForApiReady,
 } from "./api.js";
 import { getCopy, imageStatusWarning } from "./i18n.js";
@@ -73,6 +74,7 @@ function latestAssistant(messages = []) {
 
 function localizedError(code, t, seconds = 0) {
   if (code === "rate_limited") return t.rateLimit(Math.max(0, seconds));
+  if (code === "too_many_questions") return t.tooManyQuestions;
   if (code === "invalid") return t.invalidQuestion;
   if (code === "timeout") return t.timeout;
   if (code === "interrupted") return t.interrupted;
@@ -161,6 +163,7 @@ export default function App() {
   const [copiedMessageId, setCopiedMessageId] = useState("");
   const [clock, setClock] = useState(Date.now());
   const activeRequest = useRef(null);
+  const activeBatch = useRef(null);
   const toastTimeout = useRef(null);
   const toastDeadline = useRef(0);
   const toastRemaining = useRef(4000);
@@ -179,6 +182,7 @@ export default function App() {
   const [flashingSource, setFlashingSource] = useState("");
   const [atBottom, setAtBottom] = useState(true);
   const [requestPending, setRequestPending] = useState(false);
+  const [batchPending, setBatchPending] = useState(false);
   const [srAnnouncement, setSrAnnouncement] = useState("");
 
   const t = getCopy(language);
@@ -195,7 +199,8 @@ export default function App() {
     ?? lastAssistant;
   const selectedSources = selectedMessage?.sources ?? [];
   const latestMessage = lastAssistant;
-  const isGenerating = Boolean(latestMessage && ["searching", "writing"].includes(latestMessage.status));
+  const isGenerating = batchPending
+    || Boolean(latestMessage && ["searching", "splitting", "writing"].includes(latestMessage.status));
   const currentCooldownSeconds = latestMessage?.error?.code === "rate_limited"
     ? Math.max(0, Math.ceil(((latestMessage.error.retryAt ?? 0) - clock) / 1000))
     : 0;
@@ -507,6 +512,7 @@ export default function App() {
   }
 
   function startNewChat(grade = currentGrade, subjectId = visibleSubjectId) {
+    if (activeRequest.current || activeBatch.current) stopGenerating();
     if (activeChat && activeChat.messages.length === 0) {
       setSelectedMessageId("");
       setSearch("");
@@ -516,7 +522,6 @@ export default function App() {
       }
       return;
     }
-    if (activeRequest.current) stopGenerating();
     const next = createChat(grade, subjectId);
     setChats((previous) => [next, ...previous]);
     setActiveChatId(next.id);
@@ -578,14 +583,39 @@ export default function App() {
     });
   }
 
+  function stopBatchMessages(batch) {
+    for (const messageId of batch.messageIds ?? []) {
+      patchMessage(batch.chatId, messageId, (message) => (
+        ["queued", "searching", "splitting", "writing"].includes(message.status)
+          ? { ...message, status: "stopped", warmingUp: false }
+          : message
+      ));
+    }
+  }
+
   function stopGenerating() {
     const request = activeRequest.current;
-    if (!request) return;
+    const batch = request?.batchControl ?? activeBatch.current;
+    if (batch) {
+      batch.cancelled = true;
+      batch.controller.abort();
+      stopBatchMessages(batch);
+      if (activeBatch.current === batch) activeBatch.current = null;
+      setBatchPending(false);
+    }
+    if (!request) {
+      if (!batch) return;
+      setRequestPending(false);
+      setSrAnnouncement(t.stopped);
+      return;
+    }
     activeRequest.current = null;
     request.timeout?.clear();
     window.clearTimeout(request.warmupTimer);
     request.controller.abort();
-    patchMessage(request.chatId, request.messageId, { status: "stopped", warmingUp: false });
+    if (request.messageId) {
+      patchMessage(request.chatId, request.messageId, { status: "stopped", warmingUp: false });
+    }
     setRequestPending(false);
     setSrAnnouncement(t.stopped);
   }
@@ -599,17 +629,24 @@ export default function App() {
       pageTarget = null,
       grade: requestedGrade = currentGrade,
       subjectId: requestedSubjectId = visibleSubjectId,
+      skipQuestionDetection = false,
+      historyMessagesOverride = null,
+      batchControl = null,
     } = {},
   ) {
     const question = rawQuestion.trim();
     const detectedPageRange = mode === "textbook" ? parseExplicitPageRange(question) : null;
-    if (detectedPageRange && !detectedPageRange.valid) {
+    if (
+      detectedPageRange
+      && !detectedPageRange.valid
+      && (mode !== "textbook" || skipQuestionDetection)
+    ) {
       showToast(t.invalidPageRange);
       setSrAnnouncement(t.invalidPageRange);
       return;
     }
-    const requestMode = detectedPageRange ? "page_explain" : mode;
-    const requestPageTarget = detectedPageRange
+    const requestMode = detectedPageRange?.valid ? "page_explain" : mode;
+    const requestPageTarget = detectedPageRange?.valid
       ? {
         page_start: detectedPageRange.page_start,
         page_end: detectedPageRange.page_end,
@@ -624,7 +661,8 @@ export default function App() {
       (requestMode === "page_explain" && !requestPageTarget) ||
       !online ||
       currentCooldownSeconds > 0 ||
-      activeRequest.current
+      activeRequest.current ||
+      (activeBatch.current && activeBatch.current !== batchControl)
     ) return;
     const chat = activeChat;
     const messageId = retryMessageId || createId();
@@ -642,11 +680,13 @@ export default function App() {
       ...pageTargetFields,
       createdAt: Date.now(),
     };
-    let historyMessages = chat.messages;
+    let historyMessages = historyMessagesOverride ?? chat.messages;
     if (retryMessageId) {
       const aiIndex = chat.messages.findIndex((message) => message.id === retryMessageId);
       const userIndex = [...chat.messages.slice(0, aiIndex)].map((message) => message.role).lastIndexOf("user");
-      historyMessages = chat.messages.slice(0, userIndex < 0 ? aiIndex : userIndex);
+      if (!historyMessagesOverride) {
+        historyMessages = chat.messages.slice(0, userIndex < 0 ? aiIndex : userIndex);
+      }
       patchMessage(chat.id, retryMessageId, {
         status: "searching",
         warmingUp: false,
@@ -658,18 +698,22 @@ export default function App() {
         question,
         mode: requestMode,
         sourceLimit: requestedSourceLimit,
+        splitQuestionInput: mode === "textbook" && !skipQuestionDetection,
         ...pageTargetFields,
       });
     } else {
       const answerMessage = {
         id: messageId,
         role: "assistant",
-        status: requestMode === "general" ? "writing" : "searching",
+        status: mode === "textbook" && !skipQuestionDetection
+          ? "splitting"
+          : requestMode === "general" ? "writing" : "searching",
         warmingUp: false,
         statusStartedAt: Date.now(),
         question,
         mode: requestMode,
         sourceLimit: requestedSourceLimit,
+        splitQuestionInput: mode === "textbook" && !skipQuestionDetection,
         ...pageTargetFields,
         text: "",
         sources: [],
@@ -685,19 +729,31 @@ export default function App() {
       setDraft("");
     }
     setSelectedMessageId(messageId);
-    setSrAnnouncement(requestMode === "general" ? t.startedGeneral : t.started);
+    setSrAnnouncement(
+      mode === "textbook" && !skipQuestionDetection
+        ? t.splittingQuestions
+        : requestMode === "general" ? t.startedGeneral : t.started,
+    );
     setRequestPending(true);
     setAtBottom(true);
     requestAnimationFrame(() => messagesRef.current?.scrollTo({ top: messagesRef.current.scrollHeight }));
 
     const controller = new AbortController();
-    const request = { controller, chatId: chat.id, messageId, timeout: null, warmupTimer: null };
+    const request = {
+      controller,
+      chatId: chat.id,
+      messageId,
+      timeout: null,
+      warmupTimer: null,
+      batchControl,
+    };
     activeRequest.current = request;
     let receivedEvent = false;
     let terminalEvent = false;
     const handleTimeout = () => {
       if (activeRequest.current !== request) return;
       activeRequest.current = null;
+      if (request.batchControl) request.batchControl.cancelled = true;
       controller.abort();
       window.clearTimeout(request.warmupTimer);
       patchMessage(chat.id, messageId, {
@@ -758,8 +814,11 @@ export default function App() {
         return false;
       } else if (event.event === "error") {
         terminalEvent = true;
-        const code = data.code === "rate_limited" || data.code === "invalid" ? data.code : "server";
+        const code = ["rate_limited", "too_many_questions", "invalid"].includes(data.code)
+          ? data.code
+          : "server";
         const seconds = Number.isFinite(Number(data.retry_after)) ? Number(data.retry_after) : 0;
+        if (request.batchControl) request.batchControl.cancelled = true;
         patchMessage(chat.id, messageId, {
           status: "error",
           error: {
@@ -768,13 +827,30 @@ export default function App() {
             retryAt: code === "rate_limited" ? Date.now() + seconds * 1000 : 0,
           },
         });
-        if (code === "invalid") storeDraft(question);
+        if (code === "invalid" || code === "too_many_questions") storeDraft(question);
         setRequestPending(false);
         activeRequest.current = null;
         setSrAnnouncement(localizedError(code, t, seconds));
         return false;
       }
       return true;
+    };
+
+    const failRequest = (code, seconds = 0) => {
+      if (request.batchControl) request.batchControl.cancelled = true;
+      const message = localizedError(code, t, seconds);
+      patchMessage(chat.id, messageId, {
+        status: "error",
+        error: {
+          code,
+          message,
+          retryAt: code === "rate_limited" ? Date.now() + seconds * 1000 : 0,
+        },
+      });
+      if (code === "invalid" || code === "too_many_questions") storeDraft(question);
+      setRequestPending(false);
+      activeRequest.current = null;
+      setSrAnnouncement(message);
     };
 
     try {
@@ -789,6 +865,159 @@ export default function App() {
       patchMessage(chat.id, messageId, {
         warmingUp: false,
         statusStartedAt: Date.now(),
+      });
+      if (mode === "textbook" && !skipQuestionDetection) {
+        const splitResponse = await postQuestionSplit({
+          question,
+          ui_language: language,
+        }, { signal: controller.signal });
+        if (activeRequest.current !== request) return;
+        if (!splitResponse.ok) {
+          const payload = await splitResponse.json().catch(() => ({}));
+          receivedEvent = true;
+          const code = splitResponse.status === 429 || payload.code === "rate_limited"
+            ? "rate_limited"
+            : payload.code === "too_many_questions"
+              ? "too_many_questions"
+              : payload.code === "invalid" ? "invalid" : "server";
+          failRequest(code, Number(payload.retry_after) || 0);
+          return;
+        }
+        const splitPayload = await splitResponse.json();
+        if (
+          !Array.isArray(splitPayload.questions)
+          || splitPayload.questions.length < 1
+          || splitPayload.questions.some((item) => typeof item !== "string" || !item.trim())
+        ) {
+          throw new Error("The question splitter returned an invalid response.");
+        }
+        if (splitPayload.questions.length > 10) {
+          failRequest("too_many_questions");
+          return;
+        }
+        if (splitPayload.questions.length > 1) {
+          const batchItems = splitPayload.questions.map((item) => {
+            const text = item.trim();
+            const pageRange = parseExplicitPageRange(text);
+            const invalidPageRange = Boolean(pageRange && !pageRange.valid);
+            const itemMode = pageRange?.valid ? "page_explain" : "textbook";
+            const itemPageTarget = pageRange?.valid
+              ? { page_start: pageRange.page_start, page_end: pageRange.page_end }
+              : null;
+            const pageFields = itemMode === "page_explain" ? {
+              pageTarget: itemPageTarget,
+              targetGrade: String(requestedGrade),
+              targetSubjectId: requestedSubjectId,
+            } : {};
+            const user = {
+              id: createId(),
+              role: "user",
+              text,
+              mode: itemMode,
+              sourceLimit: requestedSourceLimit,
+              ...pageFields,
+              createdAt: Date.now(),
+            };
+            const answer = {
+              id: createId(),
+              role: "assistant",
+              status: invalidPageRange ? "error" : "queued",
+              warmingUp: false,
+              statusStartedAt: Date.now(),
+              question: text,
+              mode: itemMode,
+              sourceLimit: requestedSourceLimit,
+              splitQuestionInput: false,
+              ...pageFields,
+              text: "",
+              sources: [],
+              imageStatus: null,
+              error: invalidPageRange ? {
+                code: "invalid",
+                message: t.invalidPageRange,
+              } : null,
+              createdAt: Date.now(),
+            };
+            return { question: text, mode: itemMode, pageTarget: itemPageTarget, user, answer, invalidPageRange };
+          });
+          patchChat(chat.id, (current) => {
+            const userIndex = current.messages.findIndex((message) => message.id === userMessage.id);
+            const answerIndex = current.messages.findIndex((message) => message.id === messageId);
+            const start = userIndex < 0 || answerIndex < 0
+              ? current.messages.length
+              : Math.min(userIndex, answerIndex);
+            const removedIds = new Set([userMessage.id, messageId]);
+            return {
+              ...current,
+              messages: [
+                ...current.messages.slice(0, start),
+                ...batchItems.flatMap((item) => [item.user, item.answer]),
+                ...current.messages.slice(start).filter((message) => !removedIds.has(message.id)),
+              ],
+            };
+          });
+          const questionsToAnswer = batchItems.filter((item) => !item.invalidPageRange);
+          setSelectedMessageId(batchItems[0].answer.id);
+          request.timeout?.clear();
+          window.clearTimeout(request.warmupTimer);
+          activeRequest.current = null;
+          setRequestPending(false);
+          if (questionsToAnswer.length) {
+            const nextBatch = {
+              cancelled: false,
+              controller: new AbortController(),
+              chatId: chat.id,
+              messageIds: batchItems.map((item) => item.answer.id),
+            };
+            activeBatch.current = nextBatch;
+            setBatchPending(true);
+            try {
+              for (const item of questionsToAnswer) {
+                if (nextBatch.cancelled) break;
+                await sendQuestion(item.question, {
+                  retryMessageId: item.answer.id,
+                  mode: item.mode,
+                  sourceLimit: requestedSourceLimit,
+                  pageTarget: item.pageTarget,
+                  grade: requestedGrade,
+                  subjectId: requestedSubjectId,
+                  skipQuestionDetection: true,
+                  historyMessagesOverride: historyMessages,
+                  batchControl: nextBatch,
+                });
+              }
+            } finally {
+              if (nextBatch.cancelled) stopBatchMessages(nextBatch);
+              if (activeBatch.current === nextBatch) {
+                activeBatch.current = null;
+                setBatchPending(false);
+              }
+            }
+          }
+          return;
+        }
+      }
+      if (mode === "textbook" && !skipQuestionDetection) {
+        patchMessage(chat.id, messageId, { splitQuestionInput: false });
+      }
+      if (detectedPageRange && !detectedPageRange.valid) {
+        patchChat(chat.id, (current) => ({
+          ...current,
+          draft: question,
+          messages: current.messages.filter(
+            (message) => message.id !== userMessage.id && message.id !== messageId,
+          ),
+        }));
+        setDraft(question);
+        setRequestPending(false);
+        activeRequest.current = null;
+        showToast(t.invalidPageRange);
+        setSrAnnouncement(t.invalidPageRange);
+        return;
+      }
+      request.timeout.reset();
+      patchMessage(chat.id, messageId, {
+        status: requestMode === "general" ? "writing" : "searching",
       });
       const response = await postChat({
         chat_id: chat.id,
@@ -811,20 +1040,11 @@ export default function App() {
         receivedEvent = true;
         const code = response.status === 429 || payload.code === "rate_limited"
           ? "rate_limited"
-          : payload.code === "invalid" ? "invalid" : "server";
+          : payload.code === "too_many_questions"
+            ? "too_many_questions"
+            : payload.code === "invalid" ? "invalid" : "server";
         const seconds = Number(payload.retry_after) || 0;
-        patchMessage(chat.id, messageId, {
-          status: "error",
-          error: {
-            code,
-            message: localizedError(code, t, seconds),
-            retryAt: code === "rate_limited" ? Date.now() + seconds * 1000 : 0,
-          },
-        });
-        if (code === "invalid") storeDraft(question);
-        setRequestPending(false);
-        activeRequest.current = null;
-        setSrAnnouncement(localizedError(code, t, seconds));
+        failRequest(code, seconds);
       } else if (response.headers.get("content-type")?.includes("text/event-stream")) {
         await consumeSSE(response, handleEvent);
         if (!terminalEvent && activeRequest.current === request) {
@@ -853,6 +1073,7 @@ export default function App() {
     } catch (error) {
       if (activeRequest.current !== request) return;
       if (error.name === "AbortError") return;
+      if (request.batchControl) request.batchControl.cancelled = true;
       const code = receivedEvent ? "interrupted" : "server";
       patchMessage(chat.id, messageId, {
         status: "error",
@@ -928,7 +1149,7 @@ export default function App() {
   }
 
   function chooseChat(chat) {
-    if (activeRequest.current) stopGenerating();
+    if (activeRequest.current || activeBatch.current) stopGenerating();
     setActiveChatId(chat.id);
     setDraft(chat.draft ?? "");
     setSelectedMessageId(latestAssistant(chat.messages)?.id ?? "");
@@ -947,7 +1168,10 @@ export default function App() {
   function deleteChat() {
     const chat = deleteTargetChat;
     if (!chat) return;
-    if (activeRequest.current?.chatId === chat.id) stopGenerating();
+    if (
+      activeRequest.current?.chatId === chat.id
+      || activeBatch.current?.chatId === chat.id
+    ) stopGenerating();
     const remaining = chats
       .filter((item) => item.id !== chat.id)
       .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -985,6 +1209,7 @@ export default function App() {
       retryMessageId: message.id,
       mode: message.mode ?? "textbook",
       sourceLimit: message.sourceLimit ?? 5,
+      skipQuestionDetection: message.splitQuestionInput !== true,
       ...(pageTarget ?? {}),
     });
   }
@@ -1255,21 +1480,26 @@ export default function App() {
                       <div className="assistant-avatar" aria-hidden="true"><Icon name="book" size={16} /></div>
                       <div className="assistant-content">
                         <span className="visually-hidden">{t.tutor}: </span>
-                        {message.warmingUp && ["searching", "writing"].includes(message.status) && (
+                        {message.warmingUp && ["searching", "splitting", "writing"].includes(message.status) && (
                           <div className="status-searching" role="status">
                             <span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>
                             <span>{t.wakingUp}</span>
                           </div>
                         )}
-                        {!message.warmingUp && message.status === "searching" && !message.text && (
+                        {!message.warmingUp && ["searching", "splitting"].includes(message.status) && !message.text && (
                           <div className="status-searching" aria-hidden="true">
                             <span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>
-                            <span>{message.mode === "general"
-                              ? t.startedGeneral
-                              : Date.now() - (message.statusStartedAt ?? message.createdAt) > 8000
-                                ? t.stillSearching
-                                : t.searching}</span>
+                            <span>{message.status === "splitting"
+                              ? t.splittingQuestions
+                              : message.mode === "general"
+                                ? t.startedGeneral
+                                : Date.now() - (message.statusStartedAt ?? message.createdAt) > 8000
+                                  ? t.stillSearching
+                                  : t.searching}</span>
                           </div>
+                        )}
+                        {message.status === "queued" && (
+                          <div className="status-searching" role="status">{t.queuedQuestion}</div>
                         )}
                         {message.text && (
                           <div className="markdown-answer">
@@ -1345,7 +1575,7 @@ export default function App() {
                             ))}
                           </div>
                         )}
-                        {!["searching", "writing"].includes(message.status) && (
+                        {!["queued", "searching", "splitting", "writing"].includes(message.status) && (
                           <div className="message-actions" aria-label={`${t.tutor} actions`}>
                             <button type="button" className="quiet-button" aria-label={copiedMessageId === message.id ? t.copied : t.copy} title={copiedMessageId === message.id ? t.copied : t.copy} onClick={() => copyAnswer(message)}>
                               <Icon name={copiedMessageId === message.id ? "check" : "copy"} size={16} />
@@ -1866,7 +2096,7 @@ function HistoryPanel({
                 <button type="button" className="history-chat-button" aria-current={activeChatId === chat.id ? "page" : undefined} title={chat.title || t.newChat} onClick={() => onChoose(chat)}>
                   <span className="history-chat-title">
                     <span className="history-chat-title-text">{chat.title || t.newChat}</span>
-                    {["searching", "writing"].includes(chat.messages.at(-1)?.status) && (
+                    {["queued", "searching", "splitting", "writing"].includes(chat.messages.at(-1)?.status) && (
                       <span className="history-generating-dot" role="status" aria-label={t.searching} />
                     )}
                   </span>
@@ -2006,9 +2236,13 @@ function SourcesPanel({
             <Icon name="book" size={30} />
             <p>{t.emptySources}</p>
           </div>
-        ) : ["searching", "writing"].includes(selectedMessage.status) && !sources.length ? (
+        ) : ["queued", "searching", "splitting", "writing"].includes(selectedMessage.status) && !sources.length ? (
           <div className="source-loading" aria-hidden="true">
-            <p>{selectedMessage.mode === "general" ? t.startedGeneral : t.searching}</p>
+            <p>{selectedMessage.status === "queued"
+              ? t.queuedQuestion
+              : selectedMessage.status === "splitting"
+                ? t.splittingQuestions
+                : selectedMessage.mode === "general" ? t.startedGeneral : t.searching}</p>
             <span /><span /><span />
           </div>
         ) : selectedMessage.status === "not_found" ? (

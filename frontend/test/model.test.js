@@ -22,6 +22,7 @@ import {
   apiUrl,
   createInactivityTimer,
   decodeSSEFrame,
+  postQuestionSplit,
   splitSSEFrames,
   waitForApiReady,
 } from "../src/api.js";
@@ -282,12 +283,18 @@ test("saved in-flight answers become stopped after a reload", () => {
       chats: [{
         id: "c1",
         draft: "",
-        messages: [{ id: "a1", role: "assistant", status: "writing", text: "Partial" }],
+        messages: [
+          { id: "a1", role: "assistant", status: "writing", text: "Partial" },
+          { id: "a2", role: "assistant", status: "splitting", text: "" },
+          { id: "a3", role: "assistant", status: "queued", text: "" },
+        ],
       }],
     }),
   });
   assert.equal(saved.chats[0].messages[0].status, "stopped");
   assert.equal(saved.chats[0].messages[0].text, "Partial");
+  assert.equal(saved.chats[0].messages[1].status, "stopped");
+  assert.equal(saved.chats[0].messages[2].status, "stopped");
 });
 
 test("page-explain retry restores its original book after a selection change and reload", () => {
@@ -359,6 +366,32 @@ test("SSE inactivity timer restarts after activity and clears on completion", ()
 test("API URLs support an optional base URL without embedding credentials", () => {
   assert.equal(apiUrl("/api/catalog", "https://api.example/"), "https://api.example/api/catalog");
   assert.equal(apiUrl("api/chat", ""), "/api/chat");
+});
+
+test("question splitting posts only the input text and UI language", async () => {
+  let request;
+  const expectedResponse = { ok: true, json: async () => ({ questions: ["What is force?"] }) };
+
+  const response = await postQuestionSplit(
+    { question: "What is force?", ui_language: "mn" },
+    {
+      signal: new AbortController().signal,
+      fetchImpl: async (url, options) => {
+        request = { url, options };
+        return expectedResponse;
+      },
+    },
+  );
+
+  assert.equal(response, expectedResponse);
+  assert.equal(request.url, "/api/questions/split");
+  assert.equal(request.options.method, "POST");
+  assert.equal(request.options.headers.Accept, "application/json");
+  assert.deepEqual(JSON.parse(request.options.body), {
+    question: "What is force?",
+    ui_language: "mn",
+  });
+  assert.ok(request.options.signal instanceof AbortSignal);
 });
 
 test("API readiness retries temporary failures every five seconds until ready", async () => {

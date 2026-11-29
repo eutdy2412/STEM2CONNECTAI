@@ -171,3 +171,15 @@ export async function postChat(payload, { signal } = {}) {
     signal,
   });
 }
+
+export async function postQuestionSplit(payload, { signal, fetchImpl = globalThis.fetch } = {}) {
+  return fetchImpl(apiUrl("/api/questions/split"), {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+    signal,
+  });
+}

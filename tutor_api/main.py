@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, root_validator, validator
 
-from .backend import TutorBackend
+from .backend import QuestionLimitError, TutorBackend, error_event
 from .data_bootstrap import prepare_external_data
 
 
@@ -91,10 +91,29 @@ class ChatRequest(BaseModel):
         return value
 
 
-def _error(code: str, message: str, status_code: int) -> JSONResponse:
+class SplitQuestionsRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    ui_language: Literal["en", "mn"] = "mn"
+
+    @validator("question")
+    def non_blank_question(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Please enter a question.")
+        return value.strip()
+
+
+def _error(
+    code: str,
+    message: str,
+    status_code: int,
+    retry_after: int | None = None,
+) -> JSONResponse:
+    content: dict[str, Any] = {"code": code, "message": message}
+    if retry_after is not None:
+        content["retry_after"] = retry_after
     return JSONResponse(
         status_code=status_code,
-        content={"code": code, "message": message},
+        content=content,
     )
 
 
@@ -164,6 +183,29 @@ def create_app(backend: Any | None = None) -> FastAPI:
         except Exception:
             logger.exception("Could not load textbook catalog")
             return _error("server", "The textbook catalog is temporarily unavailable.", 503)
+
+    @app.post("/api/questions/split")
+    async def split_questions(payload: SplitQuestionsRequest) -> Any:
+        try:
+            questions = await tutor.split_questions(payload.question)
+        except QuestionLimitError:
+            message = (
+                "Нэг удаад 10 хүртэл асуулт оруулна уу."
+                if payload.ui_language == "mn"
+                else "Please submit no more than 10 questions at a time."
+            )
+            return _error("too_many_questions", message, 400)
+        except Exception as error:
+            logger.exception("Could not split a multi-question submission")
+            failure = error_event(error, payload.ui_language)["data"]
+            status_code = 429 if failure["code"] == "rate_limited" else 502
+            return _error(
+                failure["code"],
+                failure["message"],
+                status_code,
+                retry_after=failure.get("retry_after"),
+            )
+        return {"questions": questions}
 
     @app.post("/api/chat")
     async def chat(payload: ChatRequest) -> Any:

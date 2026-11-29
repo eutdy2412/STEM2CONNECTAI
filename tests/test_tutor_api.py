@@ -16,7 +16,7 @@ from ingestion.stages.embed_store import (
     DOCUMENT_FORMAT,
     QUERY_FORMAT,
 )
-from tutor_api.backend import TutorBackend
+from tutor_api.backend import QuestionLimitError, QuestionSplitError, TutorBackend
 from tutor_api.catalog import catalog_from_records
 from tutor_api.main import create_app
 
@@ -41,13 +41,22 @@ REQUEST = {
 
 
 class StubBackend:
-    def __init__(self, events=None, error=None):
+    def __init__(self, events=None, error=None, split_result=None, split_error=None):
         self.received = None
         self.events = events or []
         self.error = error
+        self.split_question = None
+        self.split_result = split_result or ["What is force?"]
+        self.split_error = split_error
 
     def catalog(self):
         return CATALOG
+
+    async def split_questions(self, question):
+        self.split_question = question
+        if self.split_error:
+            raise self.split_error
+        return self.split_result
 
     async def chat_events(self, request, subject):
         self.received = (request, subject)
@@ -135,6 +144,10 @@ class FakeModels:
         self.embedding_input = None
         self.contents = None
         self.config = None
+        self.split_contents = None
+        self.split_config = None
+        self.split_response = None
+        self.split_error = None
         self.embedding_error = None
         self.started = threading.Event()
         self.closed = False
@@ -161,6 +174,13 @@ class FakeModels:
                 models.closed = True
 
         return chunks()
+
+    async def generate_content(self, *, model, contents, config):
+        self.split_contents = contents
+        self.split_config = config
+        if self.split_error:
+            raise self.split_error
+        return SimpleNamespace(text=self.split_response)
 
 
 class FakeClient:
@@ -264,6 +284,46 @@ class TutorApiTests(unittest.TestCase):
         client = TestClient(create_app(StubBackend()))
         self.assertEqual(client.get("/api/catalog").json(), CATALOG)
         self.assertEqual(client.get("/api/health").json(), {"status": "ok"})
+
+    def test_question_split_api_returns_split_questions_and_validates_input(self):
+        backend = StubBackend(split_result=["What is force?", "Define energy."])
+        client = TestClient(create_app(backend))
+        response = client.post(
+            "/api/questions/split",
+            json={"question": "  What is force? Define energy.  ", "ui_language": "en"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"questions": ["What is force?", "Define energy."]})
+        self.assertEqual(backend.split_question, "What is force? Define energy.")
+        too_long = client.post(
+            "/api/questions/split",
+            json={"question": "x" * 2001, "ui_language": "en"},
+        )
+        self.assertEqual(too_long.status_code, 422)
+
+    def test_question_split_api_exposes_limit_and_provider_errors_safely(self):
+        limit_client = TestClient(create_app(StubBackend(split_error=QuestionLimitError())))
+        limit = limit_client.post(
+            "/api/questions/split",
+            json={"question": "worksheet", "ui_language": "en"},
+        )
+        self.assertEqual(limit.status_code, 400)
+        self.assertEqual(limit.json()["code"], "too_many_questions")
+        self.assertIn("10", limit.json()["message"])
+
+        failure_client = TestClient(
+            create_app(StubBackend(split_error=RuntimeError("provider detail")))
+        )
+        with self.assertLogs("tutor_api.main", level="ERROR") as logged:
+            failure = failure_client.post(
+                "/api/questions/split",
+                json={"question": "worksheet", "ui_language": "en"},
+            )
+        self.assertEqual(failure.status_code, 502)
+        self.assertEqual(failure.json()["code"], "server")
+        self.assertNotIn("provider detail", failure.text)
+        self.assertTrue(any("provider detail" in entry for entry in logged.output))
 
     def test_catalog_failure_is_logged_without_leaking_details_to_response(self):
         client = TestClient(create_app(StubBackend()))
@@ -443,6 +503,42 @@ class TutorApiTests(unittest.TestCase):
             image_root=image_root,
         )
         return backend, models, client
+
+    def test_question_splitter_uses_structured_output_and_preserves_question_text(self):
+        backend, models, client = self._real_backend()
+        models.split_response = json.dumps({
+            "questions": ["What is force?", "Define energy."],
+        })
+
+        result = asyncio.run(
+            backend.split_questions("1. What is force?\n2. Define energy.")
+        )
+
+        self.assertEqual(result, ["What is force?", "Define energy."])
+        self.assertEqual(models.split_contents, "Student input:\n1. What is force?\n2. Define energy.")
+        self.assertEqual(models.split_config.response_mime_type, "application/json")
+        self.assertIsNotNone(models.split_config.response_schema)
+        self.assertTrue(client.closed)
+
+    def test_question_splitter_returns_original_for_single_question(self):
+        backend, models, _client = self._real_backend()
+        models.split_response = json.dumps({"questions": ["Reworded question?"]})
+        original = "What is force?"
+
+        self.assertEqual(asyncio.run(backend.split_questions(original)), [original])
+
+    def test_question_splitter_rejects_over_limit_and_changed_text(self):
+        backend, models, _client = self._real_backend()
+        questions = [f"Question {index}?" for index in range(11)]
+        models.split_response = json.dumps({"questions": questions})
+        with self.assertRaises(QuestionLimitError):
+            asyncio.run(backend.split_questions(" ".join(questions)))
+
+        models.split_response = json.dumps({
+            "questions": ["What is force?", "What is energy?"],
+        })
+        with self.assertRaises(QuestionSplitError):
+            asyncio.run(backend.split_questions("What is force? Describe energy."))
 
     def _image_root(self, image_ids, image_bytes=None):
         root = Path(__file__).parent / f".image-context-{uuid4().hex}"

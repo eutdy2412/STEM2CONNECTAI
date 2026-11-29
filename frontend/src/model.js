@@ -230,7 +230,8 @@ export function readSavedState(storage) {
       )).map((chat) => ({
         ...chat,
         messages: chat.messages.map((message) => (
-          message?.role === "assistant" && ["searching", "writing"].includes(message.status)
+          message?.role === "assistant"
+          && ["queued", "searching", "splitting", "writing"].includes(message.status)
             ? { ...message, status: "stopped" }
             : message
         )),
