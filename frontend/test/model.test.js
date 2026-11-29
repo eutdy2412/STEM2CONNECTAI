@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   createChat,
   groupChatsByActivity,
+  isMissingTextbookSelection,
   normalizeChatTitle,
   nonEmptyChats,
   parseExplicitPageRange,
@@ -32,6 +33,14 @@ import { scrollBehaviorForMotion } from "../src/motion.js";
 test("reduced motion makes scroll changes instant", () => {
   assert.equal(scrollBehaviorForMotion(true), "instant");
   assert.equal(scrollBehaviorForMotion(false), "smooth");
+});
+
+test("Textbook mode requires both grade and subject while General mode does not", () => {
+  assert.equal(isMissingTextbookSelection("textbook", "", ""), true);
+  assert.equal(isMissingTextbookSelection("textbook", "7", ""), true);
+  assert.equal(isMissingTextbookSelection("textbook", "", "math"), true);
+  assert.equal(isMissingTextbookSelection("textbook", "7", "math"), false);
+  assert.equal(isMissingTextbookSelection("general", "", ""), false);
 });
 
 test("Medle reader labels distinguish unknown pages and ranges", () => {

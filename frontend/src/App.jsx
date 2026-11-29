@@ -13,6 +13,7 @@ import {
   createChat,
   createId,
   groupChatsByActivity,
+  isMissingTextbookSelection,
   MAX_QUESTION_LENGTH,
   normalizeChatTitle,
   nonEmptyChats,
@@ -145,6 +146,7 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [answerMode, setAnswerMode] = useState("textbook");
   const [sourceLimit, setSourceLimit] = useState(5);
+  const [selectionError, setSelectionError] = useState(false);
   const [search, setSearch] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
@@ -178,6 +180,7 @@ export default function App() {
   const sourcePanelRef = useRef(null);
   const messagesRef = useRef(null);
   const composerRef = useRef(null);
+  const selectionErrorTimeout = useRef(null);
   const sourceListRef = useRef(null);
   const flashTimer = useRef(null);
   const [flashingSource, setFlashingSource] = useState("");
@@ -1123,6 +1126,15 @@ export default function App() {
 
   function submitDraft(event) {
     event?.preventDefault();
+    if (isMissingTextbookSelection(answerMode, currentGrade, visibleSubjectId)) {
+      setSelectionError(true);
+      window.clearTimeout(selectionErrorTimeout.current);
+      selectionErrorTimeout.current = window.setTimeout(() => {
+        setSelectionError(false);
+        selectionErrorTimeout.current = null;
+      }, 4500);
+      return;
+    }
     sendQuestion(draftValue);
   }
 
@@ -1279,6 +1291,16 @@ export default function App() {
   const questionPlaceholder = canSendWithoutBook ? t.generalPlaceholder : t.placeholder;
   const questionDisclaimer = canSendWithoutBook ? t.generalDisclaimer : t.disclaimer;
 
+  useEffect(() => {
+    if (answerMode === "general" || (currentGrade && visibleSubjectId)) {
+      setSelectionError(false);
+      window.clearTimeout(selectionErrorTimeout.current);
+      selectionErrorTimeout.current = null;
+    }
+  }, [answerMode, currentGrade, visibleSubjectId]);
+
+  useEffect(() => () => window.clearTimeout(selectionErrorTimeout.current), []);
+
   return (
     <div className={`app-root ${historyCollapsed ? "history-collapsed" : ""}`} data-theme={resolvedTheme}>
       <a className="skip-link" href="#composer">{t.skipInput}</a>
@@ -1335,6 +1357,7 @@ export default function App() {
               <select
                 id="grade-select"
                 aria-label={t.selectGrade}
+                aria-describedby={catalogLoading ? "catalog-warming-status" : undefined}
                 className={!currentGrade ? "needs-selection" : ""}
                 value={grades.some((entry) => String(entry.grade) === currentGrade) ? currentGrade : ""}
                 disabled={catalogLoading || catalogError || isGenerating}
@@ -1350,6 +1373,7 @@ export default function App() {
               <select
                 id="subject-select"
                 aria-label={currentGrade ? t.selectSubject : t.chooseGradeFirst}
+                aria-describedby={catalogLoading ? "catalog-warming-status" : undefined}
                 title={!currentGrade ? t.chooseGradeFirst : ""}
                 className={currentGrade && !visibleSubjectId ? "needs-selection" : ""}
                 value={visibleSubjectId}
@@ -1458,6 +1482,17 @@ export default function App() {
             aria-label={t.app}
             onScroll={onMessageScroll}
           >
+            {catalogLoading && (
+              <div
+                id="catalog-warming-status"
+                className="catalog-warming-status"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                {t.catalogWarmingUp}
+              </div>
+            )}
             {catalogError && (
               <div className="catalog-error" role="alert">
                 <span aria-hidden="true">!</span>
@@ -1657,9 +1692,6 @@ export default function App() {
           )}
 
           <footer className="composer-wrap">
-            {answerMode === "textbook" && (!currentGrade || !visibleSubjectId)
-              ? <p className="composer-hint">{t.selectionHint}</p>
-              : null}
             <div className="answer-controls">
               <div
                 className={`answer-mode-field ${tutorialOpen && tutorialStep === 1 ? "tour-highlight" : ""}`}
@@ -1702,6 +1734,11 @@ export default function App() {
               </label>
               {answerMode === "general" && <p className="general-mode-note">{t.generalModeNote}</p>}
             </div>
+            {selectionError && (
+              <p className="composer-error" role="alert" aria-live="assertive">
+                {t.missingTextbookSelection}
+              </p>
+            )}
             <form
               className={`composer ${tutorialOpen && tutorialStep === 3 ? "tour-highlight" : ""}`}
               onSubmit={submitDraft}
@@ -1735,7 +1772,6 @@ export default function App() {
                   title={t.send}
                   disabled={
                     !draftValue.trim() ||
-                    (!canSendWithoutBook && (!currentGrade || !visibleSubjectId)) ||
                     !online ||
                     currentCooldownSeconds > 0 ||
                     requestPending

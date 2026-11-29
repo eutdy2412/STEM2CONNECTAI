@@ -28,6 +28,10 @@ export function createChat(grade = "", subjectId = "") {
   };
 }
 
+export function isMissingTextbookSelection(answerMode, grade, subjectId) {
+  return answerMode === "textbook" && (!grade || !subjectId);
+}
+
 export function nonEmptyChats(chats = []) {
   return chats.filter((chat) => Array.isArray(chat.messages) && chat.messages.length > 0);
 }
