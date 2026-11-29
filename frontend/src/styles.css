@@ -2056,13 +2056,13 @@ textarea:disabled {
   }
 
   .composer-wrap {
-    padding: 6px 10px max(8px, env(safe-area-inset-bottom));
+    padding: 4px 10px max(6px, env(safe-area-inset-bottom));
   }
 
   .answer-controls {
     align-items: flex-start;
-    gap: 8px;
-    margin-bottom: 7px;
+    gap: 4px 8px;
+    margin-bottom: 4px;
   }
 
   .answer-mode-field {
@@ -2072,48 +2072,65 @@ textarea:disabled {
 
   .answer-mode-control {
     width: auto;
+    padding: 1px;
   }
 
   .answer-mode-control button {
     min-height: 44px;
     flex: 0 0 auto;
+    padding-right: 9px;
+    padding-left: 9px;
   }
 
   .source-limit-control {
     min-width: 0;
     flex-basis: 100%;
-    min-height: 44px;
+    min-height: 40px;
     justify-content: space-between;
   }
 
   .source-limit-control select {
     width: min(55%, 190px);
+    min-height: 40px;
   }
 
   .general-mode-note {
-    min-height: 36px;
+    min-height: 20px;
     display: flex;
     align-items: center;
+    line-height: 1.35;
   }
 
   .composer {
-    min-height: 54px;
+    min-height: 50px;
+    gap: 6px;
+    padding: 4px;
     border-radius: 15px;
   }
 
   .composer textarea {
     min-height: 40px;
+    padding-top: 8px;
+    padding-bottom: 8px;
     font-size: 16px;
   }
 
+  .send-button {
+    width: 44px;
+    height: 44px;
+  }
+
   .composer-disclaimer {
-    margin-top: 5px;
+    margin-top: 2px;
     font-size: 12px;
+    line-height: 1.35;
   }
 
   .composer-hint {
+    margin-bottom: 2px;
     padding-left: 3px;
     font-size: 12px;
+    line-height: 1.35;
   }
 
   .scroll-bottom {
