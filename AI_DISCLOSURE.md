@@ -60,7 +60,9 @@ areas that require confirmation before broader hosting or transmission.
 
 ## Data and privacy
 
-Chat history is stored in the browser's local storage. The API receives a
-limited recent chat context and sends relevant context to the configured AI
-provider. The current implementation does not provide server-side chat history,
-account sign-in, or server-side feedback storage.
+Chat history and the saved system prompt are stored in the browser's local
+storage. The API receives a limited recent chat context and the user's prompt
+preferences and submission instructions, then sends the relevant request
+context to the configured AI provider. The current implementation does not
+provide server-side chat history, account sign-in, or server-side feedback
+storage.
