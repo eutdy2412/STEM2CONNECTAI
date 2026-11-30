@@ -120,6 +120,8 @@ test("PDF chat sends the document as multipart without setting a content type ma
     ui_language: "mn",
     system_prompt: "Be accurate.",
     answer_instructions: "Use concise sentences.",
+    document_page_start: 18,
+    document_page_end: 33,
   }, {
     fetchImpl: async (...args) => {
       captured = args;
@@ -134,6 +136,8 @@ test("PDF chat sends the document as multipart without setting a content type ma
   assert.equal(captured[1].headers["Content-Type"], undefined);
   assert.equal(captured[1].body.get("file").name, "worksheet.pdf");
   assert.equal(captured[1].body.get("question"), "Answer every question from Соёл.");
+  assert.equal(captured[1].body.get("document_page_start"), "18");
+  assert.equal(captured[1].body.get("document_page_end"), "33");
   assert.deepEqual(JSON.parse(captured[1].body.get("history")), [
     { role: "user", text: "Keep it short." },
   ]);
@@ -202,6 +206,10 @@ test("explicit page-range requests detect romanized Mongolian, Cyrillic, and Eng
   assert.deepEqual(
     parseExplicitPageRange("Explain pages 54 to 59"),
     { page_start: 54, page_end: 59, valid: true },
+  );
+  assert.deepEqual(
+    parseExplicitPageRange("solve everything in the soyl buleg so page 18 to 33"),
+    { page_start: 18, page_end: 33, valid: true },
   );
   assert.deepEqual(
     parseExplicitPageRange("Explain page 54"),

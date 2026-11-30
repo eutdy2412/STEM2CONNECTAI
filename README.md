@@ -45,8 +45,10 @@ stored as server-side chat history. The current textbook catalog is limited to
   labels—not a reordered list of raw chunks.
 - ✅ Textbook mode can separate up to 10 questions pasted together and answer
   each with its own textbook retrieval and citations.
-- ✅ Attach a PDF worksheet (up to 10 MB and 60 pages) and ask for all questions
-  from a named section; answers cite the physical PDF pages used.
+- ✅ Attach a PDF worksheet (up to 10 MB and 60 pages) and ask for every
+  question or activity in a named section, answered individually in order.
+  Optional PDF page ranges restrict the pages sent to the model; source links
+  identify the original physical PDF pages cited.
 - ✅ Set a persistent response prompt and add one-time instructions that are
   applied to every question in a multi-question submission.
 - ✅ General mode is separate and does not provide textbook search or

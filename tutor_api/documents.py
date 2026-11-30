@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass
 
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 
 
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
@@ -68,3 +68,44 @@ def extract_pdf_pages(data: bytes) -> list[DocumentPage]:
             "The PDF contains too much text to process in one request.",
         )
     return pages
+
+
+def select_pdf_page_range(
+    data: bytes,
+    pages: list[DocumentPage],
+    page_start: int | None,
+    page_end: int | None,
+) -> tuple[list[DocumentPage], bytes]:
+    if page_start is None and page_end is None:
+        return pages, data
+    if (
+        page_start is None
+        or page_start < 1
+        or page_end is not None and page_end < page_start
+    ):
+        raise DocumentUploadError(
+            "document_page_range_invalid",
+            "Choose a valid page range within the uploaded PDF.",
+        )
+
+    selected_end = page_end if page_end is not None else page_start
+    if selected_end > len(pages):
+        raise DocumentUploadError(
+            "document_page_range_invalid",
+            f"Choose PDF pages between 1 and {len(pages)}.",
+        )
+
+    try:
+        reader = PdfReader(io.BytesIO(data), strict=False)
+        writer = PdfWriter()
+        for page in reader.pages[page_start - 1 : selected_end]:
+            writer.add_page(page)
+        output = io.BytesIO()
+        writer.write(output)
+    except Exception as error:
+        raise DocumentUploadError(
+            "document_invalid",
+            "This PDF could not be read. Try exporting it again and re-uploading.",
+        ) from error
+
+    return pages[page_start - 1 : selected_end], output.getvalue()

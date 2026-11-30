@@ -89,6 +89,7 @@ function localizedError(code, t, seconds = 0) {
   if (code === "document_too_many_pages") return t.pdfTooManyPages;
   if (code === "document_text_too_large") return t.pdfTooMuchText;
   if (code === "document_encrypted") return t.pdfEncrypted;
+  if (code === "document_page_range_invalid") return t.pdfPageRangeInvalid;
   if (code === "timeout") return t.timeout;
   if (code === "interrupted") return t.interrupted;
   return t.serverError;
@@ -711,11 +712,14 @@ export default function App() {
       historyMessagesOverride = null,
       batchControl = null,
       documentFile = null,
+      documentPageRange = null,
     } = {},
   ) {
     const question = rawQuestion.trim();
     const requestMode = documentFile ? "document" : mode;
-    const detectedPageRange = requestMode === "textbook" ? parseExplicitPageRange(question) : null;
+    const detectedPageRange = ["textbook", "document"].includes(requestMode)
+      ? parseExplicitPageRange(question)
+      : null;
     if (
       detectedPageRange
       && !detectedPageRange.valid
@@ -725,13 +729,21 @@ export default function App() {
       setSrAnnouncement(t.invalidPageRange);
       return;
     }
-    const resolvedMode = detectedPageRange?.valid ? "page_explain" : requestMode;
-    const requestPageTarget = detectedPageRange?.valid
+    const parsedPageTarget = detectedPageRange?.valid
       ? {
         page_start: detectedPageRange.page_start,
         page_end: detectedPageRange.page_end,
       }
+      : null;
+    const resolvedMode = requestMode === "textbook" && parsedPageTarget
+      ? "page_explain"
+      : requestMode;
+    const requestPageTarget = detectedPageRange?.valid
+      ? parsedPageTarget
       : pageTarget;
+    const requestDocumentPageRange = requestMode === "document"
+      ? parsedPageTarget ?? documentPageRange
+      : null;
     const needsBook = resolvedMode === "textbook" || resolvedMode === "page_explain";
     if (
       !question ||
@@ -763,6 +775,7 @@ export default function App() {
       sourceLimit: requestedSourceLimit,
       answerInstructions: requestedAnswerInstructions,
       ...(documentFile ? { documentName: documentFile.name } : {}),
+      ...(requestDocumentPageRange ? { documentPageRange: requestDocumentPageRange } : {}),
       ...pageTargetFields,
       createdAt: Date.now(),
     };
@@ -787,6 +800,9 @@ export default function App() {
         systemPrompt: customSystemPrompt,
         answerInstructions: requestedAnswerInstructions,
         ...(documentFile ? { documentName: documentFile.name } : {}),
+        ...(requestDocumentPageRange
+          ? { documentPageRange: requestDocumentPageRange }
+          : {}),
         splitQuestionInput: resolvedMode === "textbook" && !skipQuestionDetection,
         ...pageTargetFields,
       });
@@ -805,6 +821,9 @@ export default function App() {
         systemPrompt: customSystemPrompt,
         answerInstructions: requestedAnswerInstructions,
         ...(documentFile ? { documentName: documentFile.name } : {}),
+        ...(requestDocumentPageRange
+          ? { documentPageRange: requestDocumentPageRange }
+          : {}),
         splitQuestionInput: resolvedMode === "textbook" && !skipQuestionDetection,
         ...pageTargetFields,
         text: "",
@@ -1129,6 +1148,10 @@ export default function App() {
           page_start: requestPageTarget.page_start,
           page_end: requestPageTarget.page_end,
         } : {}),
+        ...(resolvedMode === "document" && requestDocumentPageRange ? {
+          document_page_start: requestDocumentPageRange.page_start,
+          document_page_end: requestDocumentPageRange.page_end,
+        } : {}),
         mode: resolvedMode,
         question,
         history,
@@ -1148,6 +1171,7 @@ export default function App() {
           "document_too_many_pages",
           "document_text_too_large",
           "document_encrypted",
+          "document_page_range_invalid",
         ];
         const code = response.status === 429 || payload.code === "rate_limited"
           ? "rate_limited"
@@ -1340,6 +1364,9 @@ export default function App() {
       requestedAnswerInstructions: message.answerInstructions ?? "",
       skipQuestionDetection: message.splitQuestionInput !== true,
       ...(message.mode === "document" ? { documentFile: selectedDocument } : {}),
+      ...(message.mode === "document" && message.documentPageRange
+        ? { documentPageRange: message.documentPageRange }
+        : {}),
       ...(pageTarget ?? {}),
     });
   }

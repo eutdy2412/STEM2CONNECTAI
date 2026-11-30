@@ -443,6 +443,55 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(bypass.status_code, 400)
         self.assertEqual(bypass.json()["code"], "invalid")
 
+    def test_document_chat_passes_only_the_requested_pdf_page_range(self):
+        backend = StubBackend(
+            [
+                {"event": "status", "data": {"stage": "searching"}},
+                {"event": "sources", "data": {"sources": []}},
+                {"event": "status", "data": {"stage": "writing"}},
+                {"event": "delta", "data": {"text": "Хариулт [1]"}},
+                {"event": "done", "data": {"status": "done", "title": "Соёл"}},
+            ]
+        )
+        pdf_data = b"%PDF-1.7 original"
+        all_pages = [
+            DocumentPage(page_number=number, text=f"Page {number}")
+            for number in range(1, 34)
+        ]
+        selected_pages = all_pages[17:33]
+        selected_pdf = b"%PDF-1.7 selected pages"
+
+        with patch(
+            "tutor_api.main.extract_pdf_pages",
+            return_value=all_pages,
+        ), patch(
+            "tutor_api.main.select_pdf_page_range",
+            return_value=(selected_pages, selected_pdf),
+        ) as select_range:
+            response = TestClient(create_app(backend)).post(
+                "/api/document-chat",
+                data={
+                    "chat_id": "c_3",
+                    "question": "Answer every exercise on PDF pages 18 to 33.",
+                    "document_page_start": "18",
+                    "document_page_end": "33",
+                    "ui_language": "mn",
+                },
+                files={"file": ("worksheet.pdf", pdf_data, "application/pdf")},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        select_range.assert_called_once_with(pdf_data, all_pages, 18, 33)
+        request, subject = backend.received
+        self.assertIsNone(subject)
+        self.assertEqual(
+            [page.page_number for page in request.document_pages],
+            list(range(18, 34)),
+        )
+        self.assertEqual(request.document_page_start, 18)
+        self.assertEqual(request.document_page_end, 33)
+        self.assertEqual(request._document_pdf, selected_pdf)
+
     def test_invalid_request_and_unknown_grade_book_are_machine_readable(self):
         client = TestClient(create_app(StubBackend()))
         invalid = client.post("/api/chat", json={**REQUEST, "question": "  "})
@@ -1315,7 +1364,7 @@ class TutorApiTests(unittest.TestCase):
 
     def test_document_mode_sends_pdf_and_extracted_pages_without_textbook_search(self):
         backend, models, _client = self._real_backend(
-            answer="Соёлын үйлдвэрлэл нь бүтээлч салбарын үйл ажиллагаа юм [19]."
+            answer="Соёлын үйлдвэрлэл нь бүтээлч салбарын үйл ажиллагаа юм [1]."
         )
         request = SimpleNamespace(
             question="Соёлын үйлдвэрлэл гэж юу вэ?",
@@ -1337,17 +1386,46 @@ class TutorApiTests(unittest.TestCase):
 
         source_event = next(event for event in events if event["event"] == "sources")
         self.assertEqual(source_event["data"]["sources"][0]["page"], "19")
+        self.assertEqual(source_event["data"]["sources"][0]["n"], 1)
         self.assertEqual(source_event["data"]["sources"][0]["document_name"], "worksheet.pdf")
         self.assertEqual(source_event["data"]["sources"][0]["excerpt"], "")
         self.assertEqual(
             events[-2]["data"]["text"],
-            "Соёлын үйлдвэрлэл нь бүтээлч салбарын үйл ажиллагаа юм [19].",
+            "Соёлын үйлдвэрлэл нь бүтээлч салбарын үйл ажиллагаа юм [1].",
         )
         self.assertEqual(models.contents[-1]["parts"][-1].inline_data.mime_type, "application/pdf")
         self.assertEqual(models.contents[-1]["parts"][-1].inline_data.data, b"%PDF-test-content")
-        self.assertIn("cover every question or activity", models.config.system_instruction)
-        self.assertIn("[19] Physical PDF page 19", models.contents[-1]["parts"][0]["text"])
+        self.assertIn("answer each one separately", models.config.system_instruction)
+        self.assertIn("[1] Physical PDF page 19", models.contents[-1]["parts"][0]["text"])
         self.assertIsNone(models.embedding_input)
+
+    def test_document_sources_include_only_cited_pages(self):
+        backend, _models, _client = self._real_backend(
+            answer="Эхний дасгал [1]. Гурав дахь хуудсын дасгал [3]."
+        )
+        request = SimpleNamespace(
+            question="Answer every exercise.",
+            ui_language="mn",
+            history=[],
+            mode="document",
+            document_name="worksheet.pdf",
+            document_pages=[
+                SimpleNamespace(page_number=18, text="First page"),
+                SimpleNamespace(page_number=19, text="Second page"),
+                SimpleNamespace(page_number=20, text="Third page"),
+            ],
+            _document_pdf=b"%PDF-test-content",
+            system_prompt="",
+            answer_instructions="",
+        )
+
+        events = asyncio.run(self._collect_request(backend, request))
+        source_event = next(event for event in events if event["event"] == "sources")
+
+        self.assertEqual(
+            [(source["n"], source["page"]) for source in source_event["data"]["sources"]],
+            [(1, "18"), (3, "20")],
+        )
 
     def test_follow_up_context_is_used_for_retrieval_and_generation(self):
         backend, models, _client = self._real_backend()

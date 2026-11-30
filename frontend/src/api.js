@@ -185,6 +185,12 @@ export async function postDocumentChat(payload, { signal, fetchImpl = globalThis
   form.append("ui_language", payload.ui_language);
   form.append("system_prompt", payload.system_prompt ?? "");
   form.append("answer_instructions", payload.answer_instructions ?? "");
+  if (Number.isInteger(payload.document_page_start)) {
+    form.append("document_page_start", String(payload.document_page_start));
+  }
+  if (Number.isInteger(payload.document_page_end)) {
+    form.append("document_page_end", String(payload.document_page_end));
+  }
   return fetchImpl(apiUrl("/api/document-chat"), {
     method: "POST",
     headers: { Accept: "text/event-stream, application/json" },

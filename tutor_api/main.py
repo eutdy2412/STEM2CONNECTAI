@@ -21,6 +21,7 @@ from .documents import (
     MAX_DOCUMENT_BYTES,
     DocumentUploadError,
     extract_pdf_pages,
+    select_pdf_page_range,
 )
 
 
@@ -50,6 +51,8 @@ class ChatRequest(BaseModel):
     source_limit: int = Field(default=5, ge=3, le=15)
     page_start: Union[int, None] = None
     page_end: Union[int, None] = None
+    document_page_start: Union[int, None] = None
+    document_page_end: Union[int, None] = None
     document_pages: list[DocumentPage] = Field(default_factory=list, exclude=True)
     document_name: str = Field(default="Uploaded PDF", max_length=128, exclude=True)
     _document_pdf: bytes | None = PrivateAttr(default=None)
@@ -72,6 +75,14 @@ class ChatRequest(BaseModel):
             raise ValueError("Choose a valid textbook page.")
         return value
 
+    @validator("document_page_start", "document_page_end", pre=True)
+    def valid_document_page(cls, value: Any) -> Any:
+        if value is None:
+            return value
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError("Choose a valid PDF page.")
+        return value
+
     @root_validator(skip_on_failure=True)
     def textbook_requires_grade_and_subject(cls, values: dict[str, Any]) -> dict[str, Any]:
         mode = values.get("mode", "textbook")
@@ -91,6 +102,21 @@ class ChatRequest(BaseModel):
                 raise ValueError("Choose a valid textbook page range.")
         elif page_start is not None or page_end is not None:
             raise ValueError("Page targets are only valid for page explanations.")
+        document_page_start = values.get("document_page_start")
+        document_page_end = values.get("document_page_end")
+        if mode == "document":
+            if document_page_end is not None and document_page_start is None:
+                raise ValueError("A PDF page range must have a start page.")
+            if document_page_start is not None and document_page_end is None:
+                values["document_page_end"] = document_page_start
+            elif (
+                document_page_start is not None
+                and document_page_end is not None
+                and document_page_end < document_page_start
+            ):
+                raise ValueError("Choose a valid PDF page range.")
+        elif document_page_start is not None or document_page_end is not None:
+            raise ValueError("PDF page targets are only valid for document requests.")
         return values
 
     @validator("question")
@@ -274,6 +300,8 @@ def create_app(backend: Any | None = None) -> FastAPI:
         ui_language: str = Form(default="mn"),
         system_prompt: str = Form(default=""),
         answer_instructions: str = Form(default=""),
+        document_page_start: Union[int, None] = Form(default=None),
+        document_page_end: Union[int, None] = Form(default=None),
     ) -> Any:
         file_name = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
         if not file_name.lower().endswith(".pdf"):
@@ -288,6 +316,13 @@ def create_app(backend: Any | None = None) -> FastAPI:
                     "The PDF must be 10 MB or smaller.",
                 )
             pages = await asyncio.to_thread(extract_pdf_pages, data)
+            pages, data = await asyncio.to_thread(
+                select_pdf_page_range,
+                data,
+                pages,
+                document_page_start,
+                document_page_end,
+            )
         except DocumentUploadError as error:
             return _error(error.code, str(error), 422)
         finally:
@@ -305,6 +340,8 @@ def create_app(backend: Any | None = None) -> FastAPI:
                 ui_language=ui_language,
                 system_prompt=system_prompt,
                 answer_instructions=answer_instructions,
+                document_page_start=document_page_start,
+                document_page_end=document_page_end,
                 document_pages=[
                     DocumentPage(page_number=page.page_number, text=page.text)
                     for page in pages
