@@ -1284,6 +1284,57 @@ textarea:disabled {
   box-shadow: 0 2px 12px rgb(17 20 24 / 5%);
 }
 
+.document-attachment {
+  display: flex;
+  width: min(100%, 760px);
+  min-height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 auto 6px;
+  padding: 4px 8px 4px 12px;
+  color: var(--text);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.document-attachment span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.document-attachment strong {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.attach-button {
+  display: inline-grid;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  place-items: center;
+  color: var(--text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
+}
+
+.attach-button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--bg-subtle);
+}
+
+.attach-button:disabled {
+  opacity: 0.55;
+}
+
 .composer:focus-within {
   border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 12%, transparent);

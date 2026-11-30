@@ -150,10 +150,29 @@ semantic review.
   `ХУУДАС N` label, not a physical printed folio. The display label is `Medle
   page N` (or `Medle pages N–M` for a range); missing/invalid `page_start`
   remains unknown with `page_known:false`.
+- `POST /api/document-chat` — accepts a multipart `file` (PDF), `chat_id`,
+  `question` (1–2,000 characters), optional JSON-encoded `history`,
+  `ui_language`, `system_prompt`, and `answer_instructions`. The upload is
+  limited to 10 MiB and 60 pages. The API extracts selectable text per page
+  with pypdf and sends both that text and the original PDF to Gemini, allowing
+  the model to inspect diagrams and photos as well. The model is instructed to
+  answer all questions in a named section in order, keep answers compact unless
+  the worksheet requires a longer response, and cite physical PDF pages with
+  exact `[n]` markers. The streamed response uses the same `status`, `sources`,
+  `delta`, and `done` events as `/api/chat`; PDF sources identify themselves
+  with `source_type:"uploaded_document"` and their physical page number.
+  Uploads are read and processed in memory for the request only; the API does
+  not write them to server-side chat history. They are transmitted to the
+  configured Gemini provider. Scanned-only PDFs may still be read visually by
+  Gemini, but the selectable-text excerpt for those pages will be empty.
 
 Chat errors use `invalid`, `rate_limited` (with `retry_after` seconds), or
-`server`. The question-splitting route also uses `too_many_questions` for the
-10-question cap and may return `502` if the provider returns an unusable split.
+`server`. The document upload route additionally returns `document_invalid`,
+`document_encrypted`, `document_too_large`, `document_too_many_pages`, or
+`document_text_too_large` for invalid, password-protected, oversized, over-page
+limit, or excessive extracted-text uploads. The question-splitting route also
+uses `too_many_questions` for the 10-question cap and may return `502` if the
+provider returns an unusable split.
 `API_CORS_ORIGINS` is a comma-separated allowlist; by default it permits the
 Vite development origins `http://localhost:5173` and
 `http://127.0.0.1:5173`. Configure the frontend's `VITE_API_BASE_URL` for the

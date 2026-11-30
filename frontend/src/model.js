@@ -1,5 +1,6 @@
 export const STORAGE_KEY = "textbook-tutor:state:v1";
 export const MAX_QUESTION_LENGTH = 2000;
+export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_SYSTEM_PROMPT_LENGTH = 2000;
 export const MAX_ANSWER_INSTRUCTIONS_LENGTH = 1000;
 
@@ -68,6 +69,11 @@ export function shortChatTitle(question) {
 
 export function sourcePageLabel(source, language = "en") {
   const unknown = language === "mn" ? "Хуудас тодорхойгүй" : "Page unknown";
+  if (source?.source_type === "uploaded_document") {
+    const page = source?.page_known ? positivePage(source.page) : null;
+    if (!page || source.page_end !== String(page)) return unknown;
+    return language === "mn" ? `PDF-ийн ${page}-р хуудас` : `PDF page ${page}`;
+  }
   if (!source?.page_known || typeof source.page_label !== "string") return unknown;
   const start = positivePage(source.page);
   if (!start) return unknown;
@@ -164,6 +170,9 @@ function exactPageNumber(value) {
 }
 
 export function sourceCatalogLabel(source, catalog, language = "en") {
+  if (source?.source_type === "uploaded_document") {
+    return source.document_name || (language === "mn" ? "Оруулсан PDF" : "Uploaded PDF");
+  }
   const grade = String(source?.grade ?? "");
   const subjectId = source?.book_id == null ? "" : String(source.book_id);
   for (const gradeEntry of catalog?.grades ?? []) {

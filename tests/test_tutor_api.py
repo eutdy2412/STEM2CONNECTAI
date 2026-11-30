@@ -18,6 +18,7 @@ from ingestion.stages.embed_store import (
 )
 from tutor_api.backend import QuestionLimitError, QuestionSplitError, TutorBackend
 from tutor_api.catalog import catalog_from_records
+from tutor_api.documents import DocumentPage
 from tutor_api.main import create_app
 
 
@@ -381,6 +382,66 @@ class TutorApiTests(unittest.TestCase):
         )
         self.assertEqual(events[0]["data"]["stage"], "searching")
         self.assertEqual(events[2]["data"]["stage"], "writing")
+
+    def test_document_chat_upload_passes_pdf_and_question_context_to_tutor(self):
+        backend = StubBackend(
+            [
+                {"event": "status", "data": {"stage": "searching"}},
+                {"event": "sources", "data": {"sources": []}},
+                {"event": "status", "data": {"stage": "writing"}},
+                {"event": "delta", "data": {"text": "Хариулт [19]"}},
+                {"event": "done", "data": {"status": "done", "title": "Соёл"}},
+            ]
+        )
+        pdf_data = b"%PDF-1.7 test content"
+        with patch(
+            "tutor_api.main.extract_pdf_pages",
+            return_value=[DocumentPage(page_number=19, text="Соёлын асуултууд")],
+        ) as extract:
+            response = TestClient(create_app(backend)).post(
+                "/api/document-chat",
+                data={
+                    "chat_id": "c_2",
+                    "question": "Answer every question from the Соёл section.",
+                    "history": json.dumps([{"role": "user", "text": "Keep it compact."}]),
+                    "ui_language": "en",
+                    "system_prompt": "  Be accurate.  ",
+                    "answer_instructions": "  One short answer per question.  ",
+                },
+                files={"file": ("worksheet.pdf", pdf_data, "application/pdf")},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        extract.assert_called_once_with(pdf_data)
+        request, subject = backend.received
+        self.assertIsNone(subject)
+        self.assertEqual(request.mode, "document")
+        self.assertEqual(request.question, "Answer every question from the Соёл section.")
+        self.assertEqual(request.document_name, "worksheet.pdf")
+        self.assertEqual(request.document_pages[0].page_number, 19)
+        self.assertEqual(request._document_pdf, pdf_data)
+        self.assertEqual(request.system_prompt, "Be accurate.")
+        self.assertEqual(request.answer_instructions, "One short answer per question.")
+        self.assertEqual(request.history[0].text, "Keep it compact.")
+        self.assertIn("event: delta", response.text)
+
+    def test_document_chat_rejects_non_pdf_and_json_chat_cannot_bypass_upload(self):
+        backend = StubBackend()
+        client = TestClient(create_app(backend))
+        invalid = client.post(
+            "/api/document-chat",
+            data={"chat_id": "c_2", "question": "Answer the worksheet."},
+            files={"file": ("worksheet.txt", b"not a PDF", "text/plain")},
+        )
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(invalid.json()["code"], "document_invalid")
+
+        bypass = client.post(
+            "/api/chat",
+            json={**REQUEST, "mode": "document"},
+        )
+        self.assertEqual(bypass.status_code, 400)
+        self.assertEqual(bypass.json()["code"], "invalid")
 
     def test_invalid_request_and_unknown_grade_book_are_machine_readable(self):
         client = TestClient(create_app(StubBackend()))
@@ -1251,6 +1312,42 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("[1]", events[3]["data"]["text"])
         self.assertIn("in Mongolian", models.config.system_instruction)
         self.assertIn("Do not invent or include textbook citations", models.config.system_instruction)
+
+    def test_document_mode_sends_pdf_and_extracted_pages_without_textbook_search(self):
+        backend, models, _client = self._real_backend(
+            answer="Соёлын үйлдвэрлэл нь бүтээлч салбарын үйл ажиллагаа юм [19]."
+        )
+        request = SimpleNamespace(
+            question="Соёлын үйлдвэрлэл гэж юу вэ?",
+            ui_language="mn",
+            history=[],
+            mode="document",
+            document_name="worksheet.pdf",
+            document_pages=[
+                SimpleNamespace(page_number=19, text="Соёлын үйлдвэрлэл"),
+            ],
+            _document_pdf=b"%PDF-test-content",
+            system_prompt="",
+            answer_instructions="",
+        )
+        with patch.object(backend, "_collection", side_effect=AssertionError("Chroma used")), patch.object(
+            backend, "_load_source_images", side_effect=AssertionError("textbook images loaded")
+        ):
+            events = asyncio.run(self._collect_request(backend, request))
+
+        source_event = next(event for event in events if event["event"] == "sources")
+        self.assertEqual(source_event["data"]["sources"][0]["page"], "19")
+        self.assertEqual(source_event["data"]["sources"][0]["document_name"], "worksheet.pdf")
+        self.assertEqual(source_event["data"]["sources"][0]["excerpt"], "")
+        self.assertEqual(
+            events[-2]["data"]["text"],
+            "Соёлын үйлдвэрлэл нь бүтээлч салбарын үйл ажиллагаа юм [19].",
+        )
+        self.assertEqual(models.contents[-1]["parts"][-1].inline_data.mime_type, "application/pdf")
+        self.assertEqual(models.contents[-1]["parts"][-1].inline_data.data, b"%PDF-test-content")
+        self.assertIn("cover every question or activity", models.config.system_instruction)
+        self.assertIn("[19] Physical PDF page 19", models.contents[-1]["parts"][0]["text"])
+        self.assertIsNone(models.embedding_input)
 
     def test_follow_up_context_is_used_for_retrieval_and_generation(self):
         backend, models, _client = self._real_backend()

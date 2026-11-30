@@ -9,14 +9,19 @@ import os
 from contextlib import asynccontextmanager
 from typing import Any, Literal, Union
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field, root_validator, validator
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError, root_validator, validator
 
 from .backend import QuestionLimitError, TutorBackend, error_event
 from .data_bootstrap import prepare_external_data
+from .documents import (
+    MAX_DOCUMENT_BYTES,
+    DocumentUploadError,
+    extract_pdf_pages,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -27,9 +32,14 @@ class HistoryMessage(BaseModel):
     text: str = Field(max_length=8000)
 
 
+class DocumentPage(BaseModel):
+    page_number: int = Field(ge=1, le=60)
+    text: str = Field(max_length=120_000)
+
+
 class ChatRequest(BaseModel):
     chat_id: str = Field(min_length=1, max_length=128)
-    mode: Literal["textbook", "general", "page_explain"] = "textbook"
+    mode: Literal["textbook", "general", "page_explain", "document"] = "textbook"
     grade: Union[int, str, None] = None
     subject_id: Union[str, None] = Field(default=None, min_length=1, max_length=128)
     question: str = Field(min_length=1, max_length=2000)
@@ -40,6 +50,9 @@ class ChatRequest(BaseModel):
     source_limit: int = Field(default=5, ge=3, le=15)
     page_start: Union[int, None] = None
     page_end: Union[int, None] = None
+    document_pages: list[DocumentPage] = Field(default_factory=list, exclude=True)
+    document_name: str = Field(default="Uploaded PDF", max_length=128, exclude=True)
+    _document_pdf: bytes | None = PrivateAttr(default=None)
 
     @validator("grade", pre=True)
     def valid_grade(cls, value: Any) -> Any:
@@ -215,6 +228,12 @@ def create_app(backend: Any | None = None) -> FastAPI:
 
     @app.post("/api/chat")
     async def chat(payload: ChatRequest) -> Any:
+        if payload.mode == "document":
+            return _error(
+                "invalid",
+                "Upload a PDF through /api/document-chat.",
+                400,
+            )
         subject = None
         if payload.mode in {"textbook", "page_explain"}:
             grade = str(payload.grade).strip()
@@ -235,6 +254,73 @@ def create_app(backend: Any | None = None) -> FastAPI:
 
         async def event_stream():
             async for event in tutor.chat_events(payload, subject):
+                yield _sse(event)
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @app.post("/api/document-chat")
+    async def document_chat(
+        file: UploadFile = File(...),
+        chat_id: str = Form(...),
+        question: str = Form(...),
+        history: str = Form(default="[]"),
+        ui_language: str = Form(default="mn"),
+        system_prompt: str = Form(default=""),
+        answer_instructions: str = Form(default=""),
+    ) -> Any:
+        file_name = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+        if not file_name.lower().endswith(".pdf"):
+            await file.close()
+            return _error("document_invalid", "Choose a PDF file.", 422)
+
+        try:
+            data = await file.read(MAX_DOCUMENT_BYTES + 1)
+            if len(data) > MAX_DOCUMENT_BYTES:
+                raise DocumentUploadError(
+                    "document_too_large",
+                    "The PDF must be 10 MB or smaller.",
+                )
+            pages = await asyncio.to_thread(extract_pdf_pages, data)
+        except DocumentUploadError as error:
+            return _error(error.code, str(error), 422)
+        finally:
+            await file.close()
+
+        try:
+            parsed_history = json.loads(history)
+            if not isinstance(parsed_history, list):
+                raise ValueError("Chat history must be a list.")
+            payload = ChatRequest(
+                chat_id=chat_id,
+                mode="document",
+                question=question,
+                history=parsed_history,
+                ui_language=ui_language,
+                system_prompt=system_prompt,
+                answer_instructions=answer_instructions,
+                document_pages=[
+                    DocumentPage(page_number=page.page_number, text=page.text)
+                    for page in pages
+                ],
+                document_name=file_name[:128],
+            )
+        except (json.JSONDecodeError, ValidationError, ValueError):
+            return _error(
+                "invalid",
+                "Enter a valid question, chat history, language, and prompt.",
+                422,
+            )
+        payload._document_pdf = data
+
+        async def event_stream():
+            async for event in tutor.chat_events(payload, None):
                 yield _sse(event)
 
         return StreamingResponse(

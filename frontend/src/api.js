@@ -176,6 +176,23 @@ export async function postChat(payload, { signal } = {}) {
   });
 }
 
+export async function postDocumentChat(payload, { signal, fetchImpl = globalThis.fetch } = {}) {
+  const form = new FormData();
+  form.append("file", payload.file, payload.file.name);
+  form.append("chat_id", payload.chat_id);
+  form.append("question", payload.question);
+  form.append("history", JSON.stringify(payload.history ?? []));
+  form.append("ui_language", payload.ui_language);
+  form.append("system_prompt", payload.system_prompt ?? "");
+  form.append("answer_instructions", payload.answer_instructions ?? "");
+  return fetchImpl(apiUrl("/api/document-chat"), {
+    method: "POST",
+    headers: { Accept: "text/event-stream, application/json" },
+    body: form,
+    signal,
+  });
+}
+
 export async function postQuestionSplit(payload, { signal, fetchImpl = globalThis.fetch } = {}) {
   return fetchImpl(apiUrl("/api/questions/split"), {
     method: "POST",

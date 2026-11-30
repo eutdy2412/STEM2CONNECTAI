@@ -4,6 +4,7 @@ import {
   createInactivityTimer,
   loadCatalog,
   postChat,
+  postDocumentChat,
   postQuestionSplit,
   waitForApiReady,
 } from "./api.js";
@@ -15,6 +16,7 @@ import {
   groupChatsByActivity,
   isMissingTextbookSelection,
   MAX_ANSWER_INSTRUCTIONS_LENGTH,
+  MAX_DOCUMENT_BYTES,
   MAX_QUESTION_LENGTH,
   MAX_SYSTEM_PROMPT_LENGTH,
   normalizeChatTitle,
@@ -82,6 +84,11 @@ function localizedError(code, t, seconds = 0) {
   if (code === "rate_limited") return t.rateLimit(Math.max(0, seconds));
   if (code === "too_many_questions") return t.tooManyQuestions;
   if (code === "invalid") return t.invalidQuestion;
+  if (code === "document_invalid") return t.invalidPdf;
+  if (code === "document_too_large") return t.pdfTooLarge;
+  if (code === "document_too_many_pages") return t.pdfTooManyPages;
+  if (code === "document_text_too_large") return t.pdfTooMuchText;
+  if (code === "document_encrypted") return t.pdfEncrypted;
   if (code === "timeout") return t.timeout;
   if (code === "interrupted") return t.interrupted;
   return t.serverError;
@@ -106,6 +113,7 @@ function Icon({ name, size = 20 }) {
     plus: <><path d="M12 5v14M5 12h14" /></>,
     search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></>,
     send: <><path d="m4 12 16-8-5.5 16-2.7-6.1L4 12Z" /><path d="m11.8 13.9 4.5-4.5" /></>,
+    attach: <><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" /></>,
     stop: <><rect x="6" y="6" width="12" height="12" rx="2" /></>,
     copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>,
     check: <><path d="m5 12 4 4L19 6" /></>,
@@ -150,6 +158,8 @@ export default function App() {
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState(false);
   const [draft, setDraft] = useState("");
+  const [selectedDocument, setSelectedDocument] = useState(null);
+  const [documentError, setDocumentError] = useState("");
   const [answerMode, setAnswerMode] = useState("textbook");
   const [sourceLimit, setSourceLimit] = useState(5);
   const [selectionError, setSelectionError] = useState(false);
@@ -186,6 +196,7 @@ export default function App() {
   const sourcePanelRef = useRef(null);
   const messagesRef = useRef(null);
   const composerRef = useRef(null);
+  const documentInputRef = useRef(null);
   const selectionErrorTimeout = useRef(null);
   const sourceListRef = useRef(null);
   const flashTimer = useRef(null);
@@ -231,6 +242,31 @@ export default function App() {
       setToast("");
     }, duration);
   }, []);
+
+  function chooseDocument(event) {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    event.currentTarget.value = "";
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      setDocumentError(t.invalidPdf);
+      setSelectedDocument(null);
+      return;
+    }
+    if (file.size > MAX_DOCUMENT_BYTES) {
+      setDocumentError(t.pdfTooLarge);
+      setSelectedDocument(null);
+      return;
+    }
+    setDocumentError("");
+    setSelectionError(false);
+    setSelectedDocument(file);
+  }
+
+  function removeDocument() {
+    setSelectedDocument(null);
+    setDocumentError("");
+    if (documentInputRef.current) documentInputRef.current.value = "";
+  }
 
   const pauseToast = () => {
     if (!toastTimeout.current) return;
@@ -674,33 +710,36 @@ export default function App() {
       skipQuestionDetection = false,
       historyMessagesOverride = null,
       batchControl = null,
+      documentFile = null,
     } = {},
   ) {
     const question = rawQuestion.trim();
-    const detectedPageRange = mode === "textbook" ? parseExplicitPageRange(question) : null;
+    const requestMode = documentFile ? "document" : mode;
+    const detectedPageRange = requestMode === "textbook" ? parseExplicitPageRange(question) : null;
     if (
       detectedPageRange
       && !detectedPageRange.valid
-      && (mode !== "textbook" || skipQuestionDetection)
+      && (requestMode !== "textbook" || skipQuestionDetection)
     ) {
       showToast(t.invalidPageRange);
       setSrAnnouncement(t.invalidPageRange);
       return;
     }
-    const requestMode = detectedPageRange?.valid ? "page_explain" : mode;
+    const resolvedMode = detectedPageRange?.valid ? "page_explain" : requestMode;
     const requestPageTarget = detectedPageRange?.valid
       ? {
         page_start: detectedPageRange.page_start,
         page_end: detectedPageRange.page_end,
       }
       : pageTarget;
-    const needsBook = requestMode !== "general";
+    const needsBook = resolvedMode === "textbook" || resolvedMode === "page_explain";
     if (
       !question ||
       question.length > MAX_QUESTION_LENGTH ||
       !activeChat ||
+      (resolvedMode === "document" && !documentFile) ||
       (needsBook && (!requestedGrade || !requestedSubjectId)) ||
-      (requestMode === "page_explain" && !requestPageTarget) ||
+      (resolvedMode === "page_explain" && !requestPageTarget) ||
       !online ||
       currentCooldownSeconds > 0 ||
       activeRequest.current ||
@@ -711,7 +750,7 @@ export default function App() {
     }
     const chat = activeChat;
     const messageId = retryMessageId || createId();
-    const pageTargetFields = requestMode === "page_explain" ? {
+    const pageTargetFields = resolvedMode === "page_explain" ? {
       pageTarget: requestPageTarget,
       targetGrade: String(requestedGrade),
       targetSubjectId: requestedSubjectId,
@@ -720,9 +759,10 @@ export default function App() {
       id: createId(),
       role: "user",
       text: question,
-      mode: requestMode,
+      mode: resolvedMode,
       sourceLimit: requestedSourceLimit,
       answerInstructions: requestedAnswerInstructions,
+      ...(documentFile ? { documentName: documentFile.name } : {}),
       ...pageTargetFields,
       createdAt: Date.now(),
     };
@@ -742,28 +782,30 @@ export default function App() {
         error: null,
         imageStatus: null,
         question,
-        mode: requestMode,
+        mode: resolvedMode,
         sourceLimit: requestedSourceLimit,
         systemPrompt: customSystemPrompt,
         answerInstructions: requestedAnswerInstructions,
-        splitQuestionInput: mode === "textbook" && !skipQuestionDetection,
+        ...(documentFile ? { documentName: documentFile.name } : {}),
+        splitQuestionInput: resolvedMode === "textbook" && !skipQuestionDetection,
         ...pageTargetFields,
       });
     } else {
       const answerMessage = {
         id: messageId,
         role: "assistant",
-        status: mode === "textbook" && !skipQuestionDetection
+        status: resolvedMode === "textbook" && !skipQuestionDetection
           ? "splitting"
-          : requestMode === "general" ? "writing" : "searching",
+          : resolvedMode === "general" ? "writing" : "searching",
         warmingUp: false,
         statusStartedAt: Date.now(),
         question,
-        mode: requestMode,
+        mode: resolvedMode,
         sourceLimit: requestedSourceLimit,
         systemPrompt: customSystemPrompt,
         answerInstructions: requestedAnswerInstructions,
-        splitQuestionInput: mode === "textbook" && !skipQuestionDetection,
+        ...(documentFile ? { documentName: documentFile.name } : {}),
+        splitQuestionInput: resolvedMode === "textbook" && !skipQuestionDetection,
         ...pageTargetFields,
         text: "",
         sources: [],
@@ -780,9 +822,11 @@ export default function App() {
     }
     setSelectedMessageId(messageId);
     setSrAnnouncement(
-      mode === "textbook" && !skipQuestionDetection
+      resolvedMode === "textbook" && !skipQuestionDetection
         ? t.splittingQuestions
-        : requestMode === "general" ? t.startedGeneral : t.started,
+        : resolvedMode === "general"
+          ? t.startedGeneral
+          : resolvedMode === "document" ? t.readingDocument : t.started,
     );
     setRequestPending(true);
     setAtBottom(true);
@@ -826,7 +870,7 @@ export default function App() {
       if (event.event === "status") {
         if (data.stage === "writing" || data.stage === "searching") {
           patchMessage(chat.id, messageId, {
-            status: requestMode === "general" ? "writing" : data.stage,
+            status: resolvedMode === "general" ? "writing" : data.stage,
             statusStartedAt: Date.now(),
           });
         }
@@ -916,7 +960,7 @@ export default function App() {
         warmingUp: false,
         statusStartedAt: Date.now(),
       });
-      if (mode === "textbook" && !skipQuestionDetection) {
+      if (resolvedMode === "textbook" && !skipQuestionDetection) {
         const splitResponse = await postQuestionSplit({
           question,
           ui_language: language,
@@ -1052,7 +1096,7 @@ export default function App() {
           return;
         }
       }
-      if (mode === "textbook" && !skipQuestionDetection) {
+      if (resolvedMode === "textbook" && !skipQuestionDetection) {
         patchMessage(chat.id, messageId, { splitQuestionInput: false });
       }
       if (detectedPageRange && !detectedPageRange.valid) {
@@ -1072,34 +1116,44 @@ export default function App() {
       }
       request.timeout.reset();
       patchMessage(chat.id, messageId, {
-        status: requestMode === "general" ? "writing" : "searching",
+        status: resolvedMode === "general" ? "writing" : "searching",
       });
-      const response = await postChat({
+      const payload = {
         chat_id: chat.id,
         ...(needsBook ? {
           grade: Number.isNaN(Number(requestedGrade)) ? requestedGrade : Number(requestedGrade),
           subject_id: requestedSubjectId,
           source_limit: requestedSourceLimit,
         } : {}),
-        ...(requestMode === "page_explain" ? {
+        ...(resolvedMode === "page_explain" ? {
           page_start: requestPageTarget.page_start,
           page_end: requestPageTarget.page_end,
         } : {}),
-        mode: requestMode,
+        mode: resolvedMode,
         question,
         history,
         ui_language: language,
         system_prompt: customSystemPrompt,
         answer_instructions: requestedAnswerInstructions,
-      }, { signal: controller.signal });
+      };
+      const response = resolvedMode === "document"
+        ? await postDocumentChat({ ...payload, file: documentFile }, { signal: controller.signal })
+        : await postChat(payload, { signal: controller.signal });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
         receivedEvent = true;
+        const documentCodes = [
+          "document_invalid",
+          "document_too_large",
+          "document_too_many_pages",
+          "document_text_too_large",
+          "document_encrypted",
+        ];
         const code = response.status === 429 || payload.code === "rate_limited"
           ? "rate_limited"
-          : payload.code === "too_many_questions"
-            ? "too_many_questions"
-            : payload.code === "invalid" ? "invalid" : "server";
+          : ["too_many_questions", "invalid", ...documentCodes].includes(payload.code)
+            ? payload.code
+            : "server";
         const seconds = Number(payload.retry_after) || 0;
         failRequest(code, seconds);
       } else if (response.headers.get("content-type")?.includes("text/event-stream")) {
@@ -1151,7 +1205,8 @@ export default function App() {
 
   function submitDraft(event) {
     event?.preventDefault();
-    if (isMissingTextbookSelection(answerMode, currentGrade, visibleSubjectId)) {
+    if (documentError) return;
+    if (!selectedDocument && isMissingTextbookSelection(answerMode, currentGrade, visibleSubjectId)) {
       setSelectionError(true);
       window.clearTimeout(selectionErrorTimeout.current);
       selectionErrorTimeout.current = window.setTimeout(() => {
@@ -1163,6 +1218,7 @@ export default function App() {
     sendQuestion(draftValue, {
       customSystemPrompt: systemPrompt,
       requestedAnswerInstructions: answerInstructions.trim(),
+      documentFile: selectedDocument,
     });
   }
 
@@ -1270,6 +1326,10 @@ export default function App() {
   function retryMessage(message) {
     const wait = Math.max(0, Math.ceil(((message.error?.retryAt ?? 0) - clock) / 1000));
     if (wait > 0) return;
+    if (message.mode === "document" && !selectedDocument) {
+      showToast(t.selectPdfForRetry);
+      return;
+    }
     const pageTarget = pageExplainRetryTarget(message);
     if (message.mode === "page_explain" && !pageTarget) return;
     sendQuestion(message.question, {
@@ -1279,6 +1339,7 @@ export default function App() {
       customSystemPrompt: message.systemPrompt ?? systemPrompt,
       requestedAnswerInstructions: message.answerInstructions ?? "",
       skipQuestionDetection: message.splitQuestionInput !== true,
+      ...(message.mode === "document" ? { documentFile: selectedDocument } : {}),
       ...(pageTarget ?? {}),
     });
   }
@@ -1316,10 +1377,14 @@ export default function App() {
   const selectedBookLabel = selectedSources[0]
     ? sourceCatalogLabel(selectedSources[0], catalog, language)
     : t.app;
-  const canSendWithoutBook = answerMode === "general";
+  const canSendWithoutBook = answerMode === "general" || Boolean(selectedDocument);
   const activeQuestionSettingsDisabled = requestPending || !online;
-  const questionPlaceholder = canSendWithoutBook ? t.generalPlaceholder : t.placeholder;
-  const questionDisclaimer = canSendWithoutBook ? t.generalDisclaimer : t.disclaimer;
+  const questionPlaceholder = selectedDocument
+    ? t.documentPlaceholder
+    : answerMode === "general" ? t.generalPlaceholder : t.placeholder;
+  const questionDisclaimer = selectedDocument
+    ? t.documentDisclaimer
+    : answerMode === "general" ? t.generalDisclaimer : t.disclaimer;
 
   useEffect(() => {
     if (answerMode === "general" || (currentGrade && visibleSubjectId)) {
@@ -1551,13 +1616,18 @@ export default function App() {
                         <span className="message-mode">
                           {message.mode === "general"
                             ? t.generalMode
-                            : message.mode === "page_explain"
+                            : message.mode === "document"
+                              ? t.documentMode
+                              : message.mode === "page_explain"
                               ? t.pageExplainMode(
                                 message.pageTarget?.page_start,
                                 message.pageTarget?.page_end,
                               )
                               : t.textbookModeWithSources(message.sourceLimit ?? 5)}
                         </span>
+                        {message.documentName && (
+                          <span className="document-message-name">{message.documentName}</span>
+                        )}
                         <p>{message.text}</p>
                         {message.answerInstructions && (
                           <div className="user-answer-instructions">
@@ -1591,6 +1661,8 @@ export default function App() {
                               ? t.splittingQuestions
                               : message.mode === "general"
                                 ? t.startedGeneral
+                                : message.mode === "document"
+                                  ? t.readingDocument
                                 : Date.now() - (message.statusStartedAt ?? message.createdAt) > 8000
                                   ? t.stillSearching
                                   : t.searching}</span>
@@ -1628,7 +1700,9 @@ export default function App() {
                           <div className="notice-box" role="status">
                             <Icon name="book" size={18} />
                             <div>
-                              <strong>{t.notFound(sourceCatalogLabel({ grade: currentGrade, book_id: activeSubject?.book_id, subject: activeSubject?.subject }, catalog, language))}</strong>
+                              <strong>{message.mode === "document"
+                                ? t.documentNotFound
+                                : t.notFound(sourceCatalogLabel({ grade: currentGrade, book_id: activeSubject?.book_id, subject: activeSubject?.subject }, catalog, language))}</strong>
                               <p>{t.notFoundHint}</p>
                             </div>
                           </div>
@@ -1760,7 +1834,7 @@ export default function App() {
                 <select
                   id="source-limit"
                   value={sourceLimit}
-                  disabled={activeQuestionSettingsDisabled || answerMode === "general"}
+                  disabled={activeQuestionSettingsDisabled || answerMode === "general" || Boolean(selectedDocument)}
                   onChange={(event) => setSourceLimit(Number(event.target.value))}
                 >
                   {SOURCE_LIMIT_OPTIONS.map((count) => (
@@ -1804,10 +1878,50 @@ export default function App() {
                 {t.missingTextbookSelection}
               </p>
             )}
+            {documentError && (
+              <p className="composer-error" role="alert" aria-live="assertive">
+                {documentError}
+              </p>
+            )}
+            {selectedDocument && (
+              <div className="document-attachment" aria-label={t.documentMode}>
+                <strong>{t.documentMode}</strong>
+                <span title={selectedDocument.name}>{selectedDocument.name}</span>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  aria-label={t.removePdf}
+                  title={t.removePdf}
+                  disabled={requestPending || batchPending}
+                  onClick={removeDocument}
+                >
+                  <Icon name="close" size={16} />
+                </button>
+              </div>
+            )}
             <form
               className={`composer ${tutorialOpen && tutorialStep === 3 ? "tour-highlight" : ""}`}
               onSubmit={submitDraft}
             >
+              <input
+                ref={documentInputRef}
+                className="visually-hidden"
+                type="file"
+                accept="application/pdf,.pdf"
+                aria-label={t.attachPdf}
+                disabled={!online || requestPending || batchPending}
+                onChange={chooseDocument}
+              />
+              <button
+                className="attach-button"
+                type="button"
+                aria-label={t.attachPdf}
+                title={t.attachPdf}
+                disabled={!online || requestPending || batchPending}
+                onClick={() => documentInputRef.current?.click()}
+              >
+                <Icon name="attach" size={18} />
+              </button>
               <label className="visually-hidden" htmlFor="composer">{questionPlaceholder}</label>
               <textarea
                 id="composer"
@@ -1846,7 +1960,9 @@ export default function App() {
                 </button>
               )}
             </form>
-            <p id="composer-help" className="composer-disclaimer">{questionDisclaimer}</p>
+            <p id="composer-help" className="composer-disclaimer">
+              {questionDisclaimer} · {t.pdfAttachmentHelp}
+            </p>
           </footer>
         </main>
 

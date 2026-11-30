@@ -25,6 +25,7 @@ import {
   apiUrl,
   createInactivityTimer,
   decodeSSEFrame,
+  postDocumentChat,
   postQuestionSplit,
   splitSSEFrames,
   waitForApiReady,
@@ -87,6 +88,55 @@ test("Medle reader labels distinguish unknown pages and ranges", () => {
     sourcePageLabel({ page_known: true, page: "0" }, "mn"),
     "Хуудас тодорхойгүй",
   );
+});
+
+test("uploaded PDF sources expose verified physical page labels", () => {
+  const source = {
+    source_type: "uploaded_document",
+    document_name: "worksheet.pdf",
+    page_known: true,
+    page: "19",
+    page_end: "19",
+  };
+  assert.equal(sourcePageLabel(source), "PDF page 19");
+  assert.equal(sourcePageLabel(source, "mn"), "PDF-ийн 19-р хуудас");
+  assert.equal(sourceCatalogLabel(source, { grades: [] }), "worksheet.pdf");
+  assert.equal(
+    sourcePageLabel({ ...source, page_end: "20" }),
+    "Page unknown",
+  );
+});
+
+test("PDF chat sends the document as multipart without setting a content type manually", async () => {
+  const file = new Blob(["%PDF-test"], { type: "application/pdf" });
+  Object.defineProperty(file, "name", { value: "worksheet.pdf" });
+  let captured;
+  const response = { ok: true };
+  const result = await postDocumentChat({
+    file,
+    chat_id: "chat-1",
+    question: "Answer every question from Соёл.",
+    history: [{ role: "user", text: "Keep it short." }],
+    ui_language: "mn",
+    system_prompt: "Be accurate.",
+    answer_instructions: "Use concise sentences.",
+  }, {
+    fetchImpl: async (...args) => {
+      captured = args;
+      return response;
+    },
+  });
+
+  assert.equal(result, response);
+  assert.equal(captured[0], "/api/document-chat");
+  assert.equal(captured[1].method, "POST");
+  assert.equal(captured[1].headers.Accept, "text/event-stream, application/json");
+  assert.equal(captured[1].headers["Content-Type"], undefined);
+  assert.equal(captured[1].body.get("file").name, "worksheet.pdf");
+  assert.equal(captured[1].body.get("question"), "Answer every question from Соёл.");
+  assert.deepEqual(JSON.parse(captured[1].body.get("history")), [
+    { role: "user", text: "Keep it short." },
+  ]);
 });
 
 test("page-explain request targets only a verified exact Medle page or range", () => {

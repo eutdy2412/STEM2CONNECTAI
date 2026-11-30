@@ -30,8 +30,12 @@ measure of student need or learning impact ([inventory notes](API.md)).
 Сурах Бичиг AI is a prototype for asking questions about selected Mongolian
 Grade 10–11 textbooks. In Textbook mode, the API retrieves text for the chosen
 grade and subject, sends retrieved context to the configured Gemini chat model,
-and streams the answer and source information to the browser. The current
-catalog is limited to 12 selected books, not the full curriculum.
+and streams the answer and source information to the browser. Learners can also
+attach a PDF worksheet and ask the model to answer its questions, using PDF
+text and page images as context with physical-page citations. Uploaded PDFs are
+processed temporarily and sent to the configured Gemini provider; they are not
+stored as server-side chat history. The current textbook catalog is limited to
+12 selected books, not the full curriculum.
 
 ## Key features
 
@@ -41,6 +45,8 @@ catalog is limited to 12 selected books, not the full curriculum.
   labels—not a reordered list of raw chunks.
 - ✅ Textbook mode can separate up to 10 questions pasted together and answer
   each with its own textbook retrieval and citations.
+- ✅ Attach a PDF worksheet (up to 10 MB and 60 pages) and ask for all questions
+  from a named section; answers cite the physical PDF pages used.
 - ✅ Set a persistent response prompt and add one-time instructions that are
   applied to every question in a multi-question submission.
 - ✅ General mode is separate and does not provide textbook search or
@@ -54,15 +60,16 @@ catalog is limited to 12 selected books, not the full curriculum.
 
 ![Architecture diagram](docs/images/architecture.svg)
 
-1. The learner selects a grade and subject, then asks one question or pastes a
-   worksheet of up to 10 questions.
+1. The learner selects a grade and subject for Textbook mode, or attaches a PDF
+   worksheet and asks about its contents.
 2. For Textbook mode, the configured Gemini model separates distinct questions
    when needed; each question is then sent through the normal answer flow.
-3. React sends each request to FastAPI; Chroma retrieves text from the selected
-   book.
-4. FastAPI can add related local page images and sends the context to the
-   configured Gemini chat model.
-5. The API streams a separate answer and source list for each question.
+3. In Textbook mode, FastAPI retrieves relevant passages from Chroma and can
+   add related local page images before sending context to Gemini.
+4. In PDF mode, FastAPI extracts available page text and sends the original PDF
+   so Gemini can also inspect diagrams and photos.
+5. The API streams the answer and matching textbook or physical PDF page
+   citations to the browser.
 
 ## Tech stack
 
@@ -73,6 +80,7 @@ catalog is limited to 12 selected books, not the full curriculum.
 | Text retrieval | Chroma | Local vector index for textbook text |
 | Embeddings | Gemini Embedding 2 | Text vectors for indexed passages and queries |
 | Answer generation | Configured Gemini chat model | Generates an answer from retrieved context |
+| PDF processing | pypdf, Gemini PDF input | Extracts searchable text and lets the model inspect page images |
 | Hosting | Render | Hosts the public frontend and API services |
 
 ## Getting started
@@ -143,12 +151,14 @@ npm run build --prefix frontend
 ## Usage
 
 1. Open the app and choose a grade and represented subject.
-2. Select Textbook mode and enter a question in Mongolian.
+2. Select Textbook mode and enter a question in Mongolian, or attach a PDF and
+   ask for its questions in Mongolian. PDF mode does not require a textbook
+   grade or subject selection.
    Open **AI instructions** to save a response preference or add instructions
    for this submission (for example, ask for one concise sentence per question).
    Saved prompts stay in this browser; submission instructions clear after send.
 3. Review the answer, expand Sources, and compare the excerpt with its Medle
-   reader page label.
+   reader page label. PDF answers cite the physical page numbers of the upload.
 4. Treat the generated answer as something to check, not as guaranteed
    authoritative.
 
