@@ -163,6 +163,16 @@ semantic review.
   more, and cite the supplied `[n]` source markers. Returned PDF sources are
   limited to markers actually cited in the answer and identify their original
   physical PDF page with `source_type:"uploaded_document"`.
+  This PDF-only behavior remains the default. To answer from a selected
+  textbook instead, send `document_use_textbook=true` with `grade`, `subject_id`,
+  and optional `source_limit` (3–15). The API extracts individual tasks from the
+  selected PDF pages, embeds each task with the corpus-compatible query
+  embedding settings, and retrieves passages filtered to that grade, subject,
+  and book. Gemini receives the worksheet for its tasks and diagrams plus the
+  retrieved textbook passages and associated images. In this opt-in mode, only
+  cited textbook sources are returned; worksheet PDF pages are never answer
+  citations. If the selected book does not support a task, the model is
+  instructed to say so rather than answer from general knowledge.
   The streamed response uses the same `status`, `sources`, `delta`, and `done`
   events as `/api/chat`.
   Uploads are read and processed in memory for the request only; the API does

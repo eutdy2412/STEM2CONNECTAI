@@ -138,9 +138,37 @@ test("PDF chat sends the document as multipart without setting a content type ma
   assert.equal(captured[1].body.get("question"), "Answer every question from Соёл.");
   assert.equal(captured[1].body.get("document_page_start"), "18");
   assert.equal(captured[1].body.get("document_page_end"), "33");
+  assert.equal(captured[1].body.get("document_use_textbook"), null);
   assert.deepEqual(JSON.parse(captured[1].body.get("history")), [
     { role: "user", text: "Keep it short." },
   ]);
+});
+
+test("PDF chat sends selected textbook options only when enabled", async () => {
+  const file = new Blob(["%PDF-test"], { type: "application/pdf" });
+  Object.defineProperty(file, "name", { value: "worksheet.pdf" });
+  let captured;
+  await postDocumentChat({
+    file,
+    chat_id: "chat-1",
+    question: "Answer every task.",
+    history: [],
+    ui_language: "en",
+    document_use_textbook: true,
+    grade: 11,
+    subject_id: "grade-11-book-258",
+    source_limit: 7,
+  }, {
+    fetchImpl: async (...args) => {
+      captured = args;
+      return { ok: true };
+    },
+  });
+
+  assert.equal(captured[1].body.get("document_use_textbook"), "true");
+  assert.equal(captured[1].body.get("grade"), "11");
+  assert.equal(captured[1].body.get("subject_id"), "grade-11-book-258");
+  assert.equal(captured[1].body.get("source_limit"), "7");
 });
 
 test("page-explain request targets only a verified exact Medle page or range", () => {

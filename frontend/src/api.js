@@ -185,6 +185,12 @@ export async function postDocumentChat(payload, { signal, fetchImpl = globalThis
   form.append("ui_language", payload.ui_language);
   form.append("system_prompt", payload.system_prompt ?? "");
   form.append("answer_instructions", payload.answer_instructions ?? "");
+  if (payload.document_use_textbook) {
+    form.append("document_use_textbook", "true");
+    form.append("grade", String(payload.grade));
+    form.append("subject_id", payload.subject_id);
+    form.append("source_limit", String(payload.source_limit ?? 5));
+  }
   if (Number.isInteger(payload.document_page_start)) {
     form.append("document_page_start", String(payload.document_page_start));
   }

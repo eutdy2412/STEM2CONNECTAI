@@ -143,6 +143,7 @@ class FakeModels:
     def __init__(self, answer="Newton's first law applies [1]."):
         self.answer = answer
         self.embedding_input = None
+        self.embedding_inputs = []
         self.contents = None
         self.config = None
         self.split_contents = None
@@ -155,6 +156,7 @@ class FakeModels:
 
     async def embed_content(self, *, model, contents):
         self.embedding_input = contents
+        self.embedding_inputs.append(contents)
         if self.embedding_error:
             raise self.embedding_error
         return SimpleNamespace(embeddings=[SimpleNamespace(values=[0.1, 0.2])])
@@ -491,6 +493,57 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(request.document_page_start, 18)
         self.assertEqual(request.document_page_end, 33)
         self.assertEqual(request._document_pdf, selected_pdf)
+
+    def test_document_chat_can_opt_into_a_validated_textbook(self):
+        backend = StubBackend(
+            [{"event": "done", "data": {"status": "done", "title": "worksheet"}}]
+        )
+        with patch(
+            "tutor_api.main.extract_pdf_pages",
+            return_value=[DocumentPage(page_number=1, text="Worksheet")],
+        ), patch(
+            "tutor_api.main.select_pdf_page_range",
+            return_value=(
+                [DocumentPage(page_number=1, text="Worksheet")],
+                b"%PDF-1.7 content",
+            ),
+        ):
+            response = TestClient(create_app(backend)).post(
+                "/api/document-chat",
+                data={
+                    "chat_id": "c_4",
+                    "question": "Answer every task.",
+                    "ui_language": "en",
+                    "document_use_textbook": "true",
+                    "grade": "10",
+                    "subject_id": SUBJECT["subject_id"],
+                    "source_limit": "7",
+                },
+                files={"file": ("worksheet.pdf", b"%PDF-1.7 content", "application/pdf")},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        request, subject = backend.received
+        self.assertEqual(subject, SUBJECT)
+        self.assertTrue(request.document_use_textbook)
+        self.assertEqual(request.grade, "10")
+        self.assertEqual(request.subject_id, SUBJECT["subject_id"])
+        self.assertEqual(request.source_limit, 7)
+
+    def test_document_chat_requires_a_valid_grade_and_book_for_textbook_mode(self):
+        client = TestClient(create_app(StubBackend()))
+        response = client.post(
+            "/api/document-chat",
+            data={
+                "chat_id": "c_5",
+                "question": "Answer every task.",
+                "document_use_textbook": "true",
+            },
+            files={"file": ("worksheet.pdf", b"%PDF-1.7 content", "application/pdf")},
+        )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["code"], "invalid")
 
     def test_invalid_request_and_unknown_grade_book_are_machine_readable(self):
         client = TestClient(create_app(StubBackend()))
@@ -1426,6 +1479,136 @@ class TutorApiTests(unittest.TestCase):
             [(source["n"], source["page"]) for source in source_event["data"]["sources"]],
             [(1, "18"), (3, "20")],
         )
+
+    def test_textbook_backed_document_answers_retrieve_and_cite_book_pages(self):
+        backend, models, _client = self._real_backend(
+            answer="Exercise 1: Force changes motion [1]. Exercise 2: Energy is measured in joules [1]."
+        )
+        models.split_response = json.dumps(
+            {
+                "questions": [
+                    {"number": "1", "text": "What is force?", "page_number": 18},
+                    {"number": "2", "text": "What is energy?", "page_number": 19},
+                ],
+                "has_more": False,
+            }
+        )
+        request = SimpleNamespace(
+            mode="document",
+            document_use_textbook=True,
+            question="Answer all tasks in the Соёл section.",
+            grade=10,
+            source_limit=5,
+            subject_id=SUBJECT["subject_id"],
+            ui_language="en",
+            history=[],
+            document_pages=[
+                SimpleNamespace(page_number=18, text="1. What is force?"),
+                SimpleNamespace(page_number=19, text="2. What is energy?"),
+            ],
+            document_name="worksheet.pdf",
+            _document_pdf=b"%PDF-test-content",
+            system_prompt="",
+            answer_instructions="",
+        )
+
+        events = asyncio.run(self._collect_request(backend, request))
+        source_event = next(event for event in events if event["event"] == "sources")
+        answer = next(event["data"]["text"] for event in events if event["event"] == "delta")
+
+        self.assertEqual(len(models.embedding_inputs), 2)
+        self.assertIn("What is force?", models.embedding_inputs[0])
+        self.assertIn("What is energy?", models.embedding_inputs[1])
+        self.assertEqual(
+            [(source["page"], source["page_label"]) for source in source_event["data"]["sources"]],
+            [("42", "Medle pages 42–43")],
+        )
+        self.assertNotIn("uploaded_document", json.dumps(source_event["data"]["sources"]))
+        self.assertEqual(answer.count("[1]"), 2)
+        self.assertIn("must never be cited", models.config.system_instruction)
+        self.assertIn("Original physical PDF page", models.split_contents[0]["parts"][0]["text"])
+        self.assertEqual(
+            models.contents[-1]["parts"][-1].inline_data.data,
+            b"%PDF-test-content",
+        )
+
+    def test_textbook_backed_document_without_evidence_does_not_require_fake_citations(self):
+        backend, models, _client = self._real_backend(
+            answer="The selected textbook does not provide enough evidence for these tasks.",
+            collection=FakeCollection(
+                records=[
+                    {
+                        "id": "unpaged-chunk",
+                        "document": "A relevant passage with no indexed page label.",
+                        "metadata": {
+                            "grade": "10",
+                            "subject": "Физик",
+                            "book_id": "258",
+                        },
+                    }
+                ]
+            ),
+        )
+        models.split_response = json.dumps(
+            {
+                "questions": [
+                    {"number": "1", "text": "What is force?", "page_number": 18},
+                ],
+                "has_more": False,
+            }
+        )
+        request = SimpleNamespace(
+            mode="document",
+            document_use_textbook=True,
+            question="Answer the worksheet.",
+            grade=10,
+            source_limit=5,
+            ui_language="en",
+            history=[],
+            document_pages=[SimpleNamespace(page_number=18, text="1. What is force?")],
+            document_name="worksheet.pdf",
+            _document_pdf=b"%PDF-test-content",
+            system_prompt="",
+            answer_instructions="",
+        )
+
+        events = asyncio.run(self._collect_request(backend, request))
+        answer = next(event["data"]["text"] for event in events if event["event"] == "delta")
+        sources = [event for event in events if event["event"] == "sources"]
+
+        self.assertEqual(answer, "The selected textbook does not provide enough evidence for these tasks.")
+        self.assertEqual(sources[-1]["data"]["sources"], [])
+
+    def test_textbook_backed_document_rejects_incomplete_question_extraction(self):
+        backend, models, _client = self._real_backend()
+        models.split_response = json.dumps(
+            {
+                "questions": [
+                    {"number": "1", "text": "Question one?", "page_number": 18},
+                ],
+                "has_more": True,
+            }
+        )
+        request = SimpleNamespace(
+            mode="document",
+            document_use_textbook=True,
+            question="Answer every task.",
+            grade=10,
+            source_limit=5,
+            ui_language="en",
+            history=[],
+            document_pages=[SimpleNamespace(page_number=18, text="Question one?")],
+            document_name="worksheet.pdf",
+            _document_pdf=b"%PDF-test-content",
+            system_prompt="",
+            answer_instructions="",
+        )
+
+        events = asyncio.run(self._collect_request(backend, request))
+
+        self.assertEqual(events[-1]["event"], "error")
+        self.assertEqual(events[-1]["data"]["code"], "document_questions_too_many")
+        self.assertNotIn("delta", [event["event"] for event in events])
 
     def test_follow_up_context_is_used_for_retrieval_and_generation(self):
         backend, models, _client = self._real_backend()

@@ -83,6 +83,8 @@ function latestAssistant(messages = []) {
 function localizedError(code, t, seconds = 0) {
   if (code === "rate_limited") return t.rateLimit(Math.max(0, seconds));
   if (code === "too_many_questions") return t.tooManyQuestions;
+  if (code === "document_questions_too_many") return t.documentQuestionsTooMany;
+  if (code === "document_questions_error") return t.documentQuestionsError;
   if (code === "invalid") return t.invalidQuestion;
   if (code === "document_invalid") return t.invalidPdf;
   if (code === "document_too_large") return t.pdfTooLarge;
@@ -160,6 +162,7 @@ export default function App() {
   const [catalogError, setCatalogError] = useState(false);
   const [draft, setDraft] = useState("");
   const [selectedDocument, setSelectedDocument] = useState(null);
+  const [documentUseTextbook, setDocumentUseTextbook] = useState(false);
   const [documentError, setDocumentError] = useState("");
   const [answerMode, setAnswerMode] = useState("textbook");
   const [sourceLimit, setSourceLimit] = useState(5);
@@ -251,11 +254,13 @@ export default function App() {
     if (!file.name.toLowerCase().endsWith(".pdf")) {
       setDocumentError(t.invalidPdf);
       setSelectedDocument(null);
+      setDocumentUseTextbook(false);
       return;
     }
     if (file.size > MAX_DOCUMENT_BYTES) {
       setDocumentError(t.pdfTooLarge);
       setSelectedDocument(null);
+      setDocumentUseTextbook(false);
       return;
     }
     setDocumentError("");
@@ -265,6 +270,7 @@ export default function App() {
 
   function removeDocument() {
     setSelectedDocument(null);
+    setDocumentUseTextbook(false);
     setDocumentError("");
     if (documentInputRef.current) documentInputRef.current.value = "";
   }
@@ -712,6 +718,7 @@ export default function App() {
       historyMessagesOverride = null,
       batchControl = null,
       documentFile = null,
+      documentUseTextbook: requestedDocumentUseTextbook = false,
       documentPageRange = null,
     } = {},
   ) {
@@ -744,7 +751,12 @@ export default function App() {
     const requestDocumentPageRange = requestMode === "document"
       ? parsedPageTarget ?? documentPageRange
       : null;
-    const needsBook = resolvedMode === "textbook" || resolvedMode === "page_explain";
+    const requestDocumentUseTextbook = (
+      requestMode === "document" && requestedDocumentUseTextbook
+    );
+    const needsBook = resolvedMode === "textbook"
+      || resolvedMode === "page_explain"
+      || requestDocumentUseTextbook;
     if (
       !question ||
       question.length > MAX_QUESTION_LENGTH ||
@@ -774,6 +786,7 @@ export default function App() {
       mode: resolvedMode,
       sourceLimit: requestedSourceLimit,
       answerInstructions: requestedAnswerInstructions,
+      documentUseTextbook: requestDocumentUseTextbook,
       ...(documentFile ? { documentName: documentFile.name } : {}),
       ...(requestDocumentPageRange ? { documentPageRange: requestDocumentPageRange } : {}),
       ...pageTargetFields,
@@ -793,12 +806,14 @@ export default function App() {
         text: "",
         sources: [],
         error: null,
+        notFoundReason: "",
         imageStatus: null,
         question,
         mode: resolvedMode,
         sourceLimit: requestedSourceLimit,
         systemPrompt: customSystemPrompt,
         answerInstructions: requestedAnswerInstructions,
+        documentUseTextbook: requestDocumentUseTextbook,
         ...(documentFile ? { documentName: documentFile.name } : {}),
         ...(requestDocumentPageRange
           ? { documentPageRange: requestDocumentPageRange }
@@ -820,6 +835,7 @@ export default function App() {
         sourceLimit: requestedSourceLimit,
         systemPrompt: customSystemPrompt,
         answerInstructions: requestedAnswerInstructions,
+        documentUseTextbook: requestDocumentUseTextbook,
         ...(documentFile ? { documentName: documentFile.name } : {}),
         ...(requestDocumentPageRange
           ? { documentPageRange: requestDocumentPageRange }
@@ -914,7 +930,10 @@ export default function App() {
       } else if (event.event === "done") {
         terminalEvent = true;
         const status = data.status === "not_found" ? "not_found" : "done";
-        patchMessage(chat.id, messageId, { status });
+        patchMessage(chat.id, messageId, {
+          status,
+          notFoundReason: typeof data.reason === "string" ? data.reason : "",
+        });
         patchChat(chat.id, (current) => ({
           ...current,
           title: typeof data.title === "string" && data.title.trim()
@@ -927,7 +946,13 @@ export default function App() {
         return false;
       } else if (event.event === "error") {
         terminalEvent = true;
-        const code = ["rate_limited", "too_many_questions", "invalid"].includes(data.code)
+        const code = [
+          "rate_limited",
+          "too_many_questions",
+          "document_questions_too_many",
+          "document_questions_error",
+          "invalid",
+        ].includes(data.code)
           ? data.code
           : "server";
         const seconds = Number.isFinite(Number(data.retry_after)) ? Number(data.retry_after) : 0;
@@ -1152,6 +1177,9 @@ export default function App() {
           document_page_start: requestDocumentPageRange.page_start,
           document_page_end: requestDocumentPageRange.page_end,
         } : {}),
+        ...(resolvedMode === "document" ? {
+          document_use_textbook: requestDocumentUseTextbook,
+        } : {}),
         mode: resolvedMode,
         question,
         history,
@@ -1172,6 +1200,8 @@ export default function App() {
           "document_text_too_large",
           "document_encrypted",
           "document_page_range_invalid",
+          "document_questions_too_many",
+          "document_questions_error",
         ];
         const code = response.status === 429 || payload.code === "rate_limited"
           ? "rate_limited"
@@ -1230,7 +1260,10 @@ export default function App() {
   function submitDraft(event) {
     event?.preventDefault();
     if (documentError) return;
-    if (!selectedDocument && isMissingTextbookSelection(answerMode, currentGrade, visibleSubjectId)) {
+    if (
+      (!selectedDocument && isMissingTextbookSelection(answerMode, currentGrade, visibleSubjectId))
+      || (selectedDocument && documentUseTextbook && (!currentGrade || !visibleSubjectId))
+    ) {
       setSelectionError(true);
       window.clearTimeout(selectionErrorTimeout.current);
       selectionErrorTimeout.current = window.setTimeout(() => {
@@ -1243,6 +1276,7 @@ export default function App() {
       customSystemPrompt: systemPrompt,
       requestedAnswerInstructions: answerInstructions.trim(),
       documentFile: selectedDocument,
+      documentUseTextbook,
     });
   }
 
@@ -1364,6 +1398,9 @@ export default function App() {
       requestedAnswerInstructions: message.answerInstructions ?? "",
       skipQuestionDetection: message.splitQuestionInput !== true,
       ...(message.mode === "document" ? { documentFile: selectedDocument } : {}),
+      ...(message.mode === "document"
+        ? { documentUseTextbook: message.documentUseTextbook === true }
+        : {}),
       ...(message.mode === "document" && message.documentPageRange
         ? { documentPageRange: message.documentPageRange }
         : {}),
@@ -1404,13 +1441,14 @@ export default function App() {
   const selectedBookLabel = selectedSources[0]
     ? sourceCatalogLabel(selectedSources[0], catalog, language)
     : t.app;
-  const canSendWithoutBook = answerMode === "general" || Boolean(selectedDocument);
+  const canSendWithoutBook = answerMode === "general"
+    || Boolean(selectedDocument && !documentUseTextbook);
   const activeQuestionSettingsDisabled = requestPending || !online;
   const questionPlaceholder = selectedDocument
     ? t.documentPlaceholder
     : answerMode === "general" ? t.generalPlaceholder : t.placeholder;
   const questionDisclaimer = selectedDocument
-    ? t.documentDisclaimer
+    ? documentUseTextbook ? t.documentRagDisclaimer : t.documentDisclaimer
     : answerMode === "general" ? t.generalDisclaimer : t.disclaimer;
 
   useEffect(() => {
@@ -1644,7 +1682,9 @@ export default function App() {
                           {message.mode === "general"
                             ? t.generalMode
                             : message.mode === "document"
-                              ? t.documentMode
+                              ? message.documentUseTextbook
+                                ? t.documentTextbookMode
+                                : t.documentMode
                               : message.mode === "page_explain"
                               ? t.pageExplainMode(
                                 message.pageTarget?.page_start,
@@ -1728,7 +1768,11 @@ export default function App() {
                             <Icon name="book" size={18} />
                             <div>
                               <strong>{message.mode === "document"
-                                ? t.documentNotFound
+                                ? message.documentUseTextbook
+                                  ? message.notFoundReason === "no_questions"
+                                    ? t.documentNoQuestions
+                                    : t.documentRagNoEvidence
+                                  : t.documentNotFound
                                 : t.notFound(sourceCatalogLabel({ grade: currentGrade, book_id: activeSubject?.book_id, subject: activeSubject?.subject }, catalog, language))}</strong>
                               <p>{t.notFoundHint}</p>
                             </div>
@@ -1861,7 +1905,11 @@ export default function App() {
                 <select
                   id="source-limit"
                   value={sourceLimit}
-                  disabled={activeQuestionSettingsDisabled || answerMode === "general" || Boolean(selectedDocument)}
+                  disabled={
+                    activeQuestionSettingsDisabled
+                    || answerMode === "general"
+                    || Boolean(selectedDocument && !documentUseTextbook)
+                  }
                   onChange={(event) => setSourceLimit(Number(event.target.value))}
                 >
                   {SOURCE_LIMIT_OPTIONS.map((count) => (
@@ -1911,20 +1959,34 @@ export default function App() {
               </p>
             )}
             {selectedDocument && (
-              <div className="document-attachment" aria-label={t.documentMode}>
-                <strong>{t.documentMode}</strong>
-                <span title={selectedDocument.name}>{selectedDocument.name}</span>
-                <button
-                  type="button"
-                  className="quiet-button"
-                  aria-label={t.removePdf}
-                  title={t.removePdf}
-                  disabled={requestPending || batchPending}
-                  onClick={removeDocument}
-                >
-                  <Icon name="close" size={16} />
-                </button>
-              </div>
+              <>
+                <div className="document-attachment" aria-label={t.documentMode}>
+                  <strong>{documentUseTextbook ? t.documentTextbookMode : t.documentMode}</strong>
+                  <span title={selectedDocument.name}>{selectedDocument.name}</span>
+                  <button
+                    type="button"
+                    className="quiet-button"
+                    aria-label={t.removePdf}
+                    title={t.removePdf}
+                    disabled={requestPending || batchPending}
+                    onClick={removeDocument}
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+                <label className="document-rag-toggle">
+                  <input
+                    type="checkbox"
+                    checked={documentUseTextbook}
+                    disabled={requestPending || batchPending}
+                    onChange={(event) => setDocumentUseTextbook(event.currentTarget.checked)}
+                  />
+                  <span>{t.documentUseTextbook}</span>
+                </label>
+                <p className="document-rag-help">
+                  {documentUseTextbook ? t.documentUseTextbookHelp : t.documentUseTextbookOptional}
+                </p>
+              </>
             )}
             <form
               className={`composer ${tutorialOpen && tutorialStep === 3 ? "tour-highlight" : ""}`}

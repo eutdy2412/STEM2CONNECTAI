@@ -53,6 +53,7 @@ class ChatRequest(BaseModel):
     page_end: Union[int, None] = None
     document_page_start: Union[int, None] = None
     document_page_end: Union[int, None] = None
+    document_use_textbook: bool = False
     document_pages: list[DocumentPage] = Field(default_factory=list, exclude=True)
     document_name: str = Field(default="Uploaded PDF", max_length=128, exclude=True)
     _document_pdf: bytes | None = PrivateAttr(default=None)
@@ -87,6 +88,13 @@ class ChatRequest(BaseModel):
     def textbook_requires_grade_and_subject(cls, values: dict[str, Any]) -> dict[str, Any]:
         mode = values.get("mode", "textbook")
         if mode in {"textbook", "page_explain"}:
+            if values.get("grade") is None:
+                raise ValueError("Choose a valid grade.")
+            if values.get("subject_id") is None:
+                raise ValueError("Choose a valid subject.")
+        if values.get("document_use_textbook"):
+            if mode != "document":
+                raise ValueError("Textbook-backed PDF answers require document mode.")
             if values.get("grade") is None:
                 raise ValueError("Choose a valid grade.")
             if values.get("subject_id") is None:
@@ -300,9 +308,33 @@ def create_app(backend: Any | None = None) -> FastAPI:
         ui_language: str = Form(default="mn"),
         system_prompt: str = Form(default=""),
         answer_instructions: str = Form(default=""),
+        document_use_textbook: bool = Form(default=False),
+        grade: Union[int, str, None] = Form(default=None),
+        subject_id: Union[str, None] = Form(default=None),
+        source_limit: int = Form(default=5, ge=3, le=15),
         document_page_start: Union[int, None] = Form(default=None),
         document_page_end: Union[int, None] = Form(default=None),
     ) -> Any:
+        subject = None
+        if document_use_textbook:
+            if grade is None or subject_id is None:
+                await file.close()
+                return _error(
+                    "invalid",
+                    "Choose a grade and subject for textbook-backed PDF answers.",
+                    422,
+                )
+            try:
+                catalog_data = await asyncio.to_thread(tutor.catalog)
+            except Exception:
+                logger.exception("Could not load textbook catalog for document chat")
+                await file.close()
+                return _error("server", "The textbook catalog is temporarily unavailable.", 503)
+            subject = _subject_for_request(catalog_data, str(grade), subject_id)
+            if subject is None or subject.get("source_subject") is None or not subject.get("book_id"):
+                await file.close()
+                return _error("invalid", "Choose a subject available for this grade.", 422)
+
         file_name = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
         if not file_name.lower().endswith(".pdf"):
             await file.close()
@@ -335,11 +367,15 @@ def create_app(backend: Any | None = None) -> FastAPI:
             payload = ChatRequest(
                 chat_id=chat_id,
                 mode="document",
+                grade=grade if document_use_textbook else None,
+                subject_id=subject_id if document_use_textbook else None,
                 question=question,
                 history=parsed_history,
                 ui_language=ui_language,
                 system_prompt=system_prompt,
                 answer_instructions=answer_instructions,
+                source_limit=source_limit,
+                document_use_textbook=document_use_textbook,
                 document_page_start=document_page_start,
                 document_page_end=document_page_end,
                 document_pages=[
@@ -357,7 +393,7 @@ def create_app(backend: Any | None = None) -> FastAPI:
         payload._document_pdf = data
 
         async def event_stream():
-            async for event in tutor.chat_events(payload, None):
+            async for event in tutor.chat_events(payload, subject):
                 yield _sse(event)
 
         return StreamingResponse(

@@ -31,11 +31,14 @@ measure of student need or learning impact ([inventory notes](API.md)).
 Grade 10–11 textbooks. In Textbook mode, the API retrieves text for the chosen
 grade and subject, sends retrieved context to the configured Gemini chat model,
 and streams the answer and source information to the browser. Learners can also
-attach a PDF worksheet and ask the model to answer its questions, using PDF
-text and page images as context with physical-page citations. Uploaded PDFs are
-processed temporarily and sent to the configured Gemini provider; they are not
-stored as server-side chat history. The current textbook catalog is limited to
-12 selected books, not the full curriculum.
+attach a PDF worksheet and ask the model to answer its questions. By default,
+the PDF is the answer source and citations identify physical PDF pages. Learners
+can opt into a worksheet-plus-textbook mode: the PDF supplies questions and
+diagrams, while retrieval searches the selected book and citations identify
+textbook pages. Uploaded PDFs are processed temporarily and sent to the
+configured Gemini provider; they are not stored as server-side chat history.
+The current textbook catalog is limited to 12 selected books, not the full
+curriculum.
 
 ## Key features
 
@@ -47,8 +50,9 @@ stored as server-side chat history. The current textbook catalog is limited to
   each with its own textbook retrieval and citations.
 - ✅ Attach a PDF worksheet (up to 10 MB and 60 pages) and ask for every
   question or activity in a named section, answered individually in order.
-  Optional PDF page ranges restrict the pages sent to the model; source links
-  identify the original physical PDF pages cited.
+  Optional PDF page ranges restrict the pages sent to the model. The default
+  PDF-only option cites worksheet pages; opt-in textbook mode retrieves from the
+  selected grade and subject and cites only supported textbook pages.
 - ✅ Set a persistent response prompt and add one-time instructions that are
   applied to every question in a multi-question submission.
 - ✅ General mode is separate and does not provide textbook search or
@@ -68,10 +72,14 @@ stored as server-side chat history. The current textbook catalog is limited to
    when needed; each question is then sent through the normal answer flow.
 3. In Textbook mode, FastAPI retrieves relevant passages from Chroma and can
    add related local page images before sending context to Gemini.
-4. In PDF mode, FastAPI extracts available page text and sends the original PDF
-   so Gemini can also inspect diagrams and photos.
-5. The API streams the answer and matching textbook or physical PDF page
-   citations to the browser.
+4. In PDF-only mode, FastAPI extracts page text and sends the PDF so Gemini can
+   inspect diagrams and photos. In worksheet-plus-textbook mode, the model
+   extracts each task, the API embeds each task and retrieves evidence from the
+   selected book, then Gemini composes answers using the PDF for task context
+   and textbook evidence for factual claims.
+5. The API streams the answer and citations to the browser. Hybrid citations
+   refer only to retrieved textbook pages; PDF-only citations refer to
+   worksheet pages.
 
 ## Tech stack
 
