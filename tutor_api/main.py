@@ -33,6 +33,8 @@ class ChatRequest(BaseModel):
     grade: Union[int, str, None] = None
     subject_id: Union[str, None] = Field(default=None, min_length=1, max_length=128)
     question: str = Field(min_length=1, max_length=2000)
+    system_prompt: str = Field(default="", max_length=2000)
+    answer_instructions: str = Field(default="", max_length=1000)
     history: list[HistoryMessage] = Field(default_factory=list)
     ui_language: Literal["en", "mn"] = "mn"
     source_limit: int = Field(default=5, ge=3, le=15)
@@ -82,6 +84,10 @@ class ChatRequest(BaseModel):
     def non_blank_question(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("Please enter a question.")
+        return value.strip()
+
+    @validator("system_prompt", "answer_instructions")
+    def trim_optional_instructions(cls, value: str) -> str:
         return value.strip()
 
     @validator("history", pre=True)

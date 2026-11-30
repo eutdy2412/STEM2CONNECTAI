@@ -112,8 +112,13 @@ semantic review.
   model output is not treated as a successful split. This extra model call
   adds latency and provider usage to each new Textbook-mode submission.
 - `POST /api/chat` — accepts `chat_id`, `grade`, `subject_id`, `question`,
-  `history` (only the latest ten messages are forwarded), `ui_language`, and
+  optional `system_prompt` (up to 2,000 characters) and
+  `answer_instructions` (up to 1,000 characters), `history` (only the latest
+  ten messages are forwarded), `ui_language`, and
   `mode` (`textbook`, `general`, or `page_explain`; default `textbook`).
+  Custom prompts are treated as user preferences subordinate to the tutor's
+  accuracy, retrieval, and citation rules. Submission instructions apply to
+  each answer generated from a multi-question request.
   `page_explain` additionally requires a positive integer `page_start`; optional
   `page_end` defaults to the start page. The inclusive range is limited to 20
   pages. It resolves the same selected grade/subject/book as Textbook mode,

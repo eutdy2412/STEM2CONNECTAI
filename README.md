@@ -40,6 +40,8 @@ catalog is limited to 12 selected books, not the full curriculum.
   excerpts and Medle reader page labels.
 - ✅ Textbook mode can separate up to 10 questions pasted together and answer
   each with its own textbook retrieval and citations.
+- ✅ Set a persistent response prompt and add one-time instructions that are
+  applied to every question in a multi-question submission.
 - ✅ General mode is separate and does not provide textbook search or
   citations.
 - ✅ The server can attach associated local page images after text retrieval;
@@ -141,6 +143,9 @@ npm run build --prefix frontend
 
 1. Open the app and choose a grade and represented subject.
 2. Select Textbook mode and enter a question in Mongolian.
+   Open **AI instructions** to save a response preference or add instructions
+   for this submission (for example, ask for one concise sentence per question).
+   Saved prompts stay in this browser; submission instructions clear after send.
 3. Review the answer, expand Sources, and compare the excerpt with its Medle
    reader page label.
 4. Treat the generated answer as something to check, not as guaranteed

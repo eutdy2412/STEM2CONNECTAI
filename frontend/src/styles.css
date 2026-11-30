@@ -696,6 +696,31 @@ textarea:disabled {
   overflow-wrap: anywhere;
 }
 
+.user-answer-instructions {
+  max-width: 100%;
+  padding: 8px 11px;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+  text-align: left;
+}
+
+.user-answer-instructions span {
+  display: block;
+  margin-bottom: 3px;
+  font-weight: 600;
+}
+
+.user-answer-instructions p {
+  padding: 0;
+  color: var(--text);
+  background: transparent;
+  font-size: 13px;
+}
+
 .user-message {
   display: flex;
   justify-content: flex-end;
@@ -1102,6 +1127,69 @@ textarea:disabled {
   align-items: center;
   gap: 10px 14px;
   margin: 0 auto 8px;
+}
+
+.ai-instructions {
+  width: min(100%, 760px);
+  margin: 0 auto 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.ai-instructions summary {
+  width: fit-content;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ai-instructions summary:hover {
+  color: var(--text);
+  background: var(--bg-subtle);
+}
+
+.ai-instructions-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 0 2px;
+}
+
+.ai-instructions-fields label {
+  display: grid;
+  gap: 5px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ai-instructions-fields textarea {
+  width: 100%;
+  min-height: 76px;
+  resize: vertical;
+  padding: 9px 10px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.ai-instructions-fields textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.ai-instructions-fields small {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
 }
 
 .answer-mode-field {
@@ -2106,6 +2194,15 @@ textarea:disabled {
     align-items: flex-start;
     gap: 4px 8px;
     margin-bottom: 4px;
+  }
+
+  .ai-instructions {
+    margin-bottom: 6px;
+  }
+
+  .ai-instructions-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
   }
 
   .answer-mode-field {

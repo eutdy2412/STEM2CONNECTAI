@@ -407,6 +407,32 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(request.mode, "textbook")
         self.assertEqual(request.source_limit, 5)
 
+    def test_chat_accepts_bounded_prompts_and_trims_whitespace(self):
+        backend = StubBackend()
+        client = TestClient(create_app(backend))
+        response = client.post(
+            "/api/chat",
+            json={
+                **REQUEST,
+                "system_prompt": "  Be a patient tutor.  ",
+                "answer_instructions": "  Answer each in one sentence.  ",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        request, _subject = backend.received
+        self.assertEqual(request.system_prompt, "Be a patient tutor.")
+        self.assertEqual(request.answer_instructions, "Answer each in one sentence.")
+        for key, value in (
+            ("system_prompt", "x" * 2001),
+            ("answer_instructions", "x" * 1001),
+        ):
+            with self.subTest(key=key):
+                invalid = client.post(
+                    "/api/chat",
+                    json={**REQUEST, key: value},
+                )
+                self.assertEqual(invalid.status_code, 422)
+
     def test_general_mode_needs_no_catalog_selection_or_catalog_lookup(self):
         backend = StubBackend()
         client = TestClient(create_app(backend))
@@ -1082,6 +1108,43 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("CLARIFICATION:", delta)
         self.assertIsNotNone(models.contents)
         self.assertIn("recent conversation", models.config.system_instruction)
+
+    def test_custom_prompts_apply_to_answer_without_overriding_tutor_rules(self):
+        backend, models, _client = self._real_backend()
+        request = SimpleNamespace(
+            mode="textbook",
+            question="What is force?",
+            grade=10,
+            ui_language="en",
+            history=[],
+            source_limit=5,
+            system_prompt="Be a patient tutor.",
+            answer_instructions="Answer in one concise sentence.",
+        )
+        asyncio.run(self._collect_request(backend, request))
+        instruction = models.config.system_instruction
+        self.assertIn("Be a patient tutor.", instruction)
+        self.assertIn("Answer in one concise sentence.", instruction)
+        self.assertIn("must not override accuracy, retrieval, safety, or citation requirements", instruction)
+        self.assertIn("Cite supported textbook claims", instruction)
+
+    def test_custom_prompts_also_apply_in_general_mode(self):
+        backend, models, _client = self._real_backend(
+            answer="A concise general answer."
+        )
+        request = SimpleNamespace(
+            mode="general",
+            question="What is culture?",
+            ui_language="en",
+            history=[],
+            system_prompt="Use a friendly tone.",
+            answer_instructions="Keep it brief.",
+        )
+        asyncio.run(self._collect_request(backend, request))
+        instruction = models.config.system_instruction
+        self.assertIn("Use a friendly tone.", instruction)
+        self.assertIn("Keep it brief.", instruction)
+        self.assertIn("Do not invent or include textbook citations", instruction)
 
     def test_clear_question_without_passages_remains_not_found(self):
         collection = FakeCollection(records=[])

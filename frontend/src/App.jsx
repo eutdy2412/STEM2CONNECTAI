@@ -14,7 +14,9 @@ import {
   createId,
   groupChatsByActivity,
   isMissingTextbookSelection,
+  MAX_ANSWER_INSTRUCTIONS_LENGTH,
   MAX_QUESTION_LENGTH,
+  MAX_SYSTEM_PROMPT_LENGTH,
   normalizeChatTitle,
   nonEmptyChats,
   parseExplicitPageRange,
@@ -52,6 +54,8 @@ function initialState() {
     theme: saved?.theme ?? "system",
     historyCollapsed: saved?.historyCollapsed ?? false,
     tutorialCompleted: saved?.tutorialCompleted ?? false,
+    systemPrompt: saved?.systemPrompt ?? "",
+    answerInstructions: saved?.answerInstructions ?? "",
   };
 }
 
@@ -138,6 +142,8 @@ export default function App() {
   const [theme, setTheme] = useState(saved.theme);
   const [historyCollapsed, setHistoryCollapsed] = useState(saved.historyCollapsed);
   const [tutorialCompleted, setTutorialCompleted] = useState(saved.tutorialCompleted);
+  const [systemPrompt, setSystemPrompt] = useState(saved.systemPrompt);
+  const [answerInstructions, setAnswerInstructions] = useState(saved.answerInstructions);
   const [tutorialOpen, setTutorialOpen] = useState(!saved.tutorialCompleted);
   const [tutorialStep, setTutorialStep] = useState(0);
   const [catalog, setCatalog] = useState(EMPTY_CATALOG);
@@ -313,6 +319,8 @@ export default function App() {
         theme,
         historyCollapsed,
         tutorialCompleted,
+        systemPrompt,
+        answerInstructions,
         grade: currentGrade,
         subjectId: visibleSubjectId,
       }));
@@ -323,7 +331,7 @@ export default function App() {
         setSrAnnouncement(t.storageUnavailable);
       }
     }
-  }, [chats, activeChatId, language, theme, historyCollapsed, tutorialCompleted, currentGrade, visibleSubjectId, showToast, t.storageUnavailable]);
+  }, [chats, activeChatId, language, theme, historyCollapsed, tutorialCompleted, systemPrompt, answerInstructions, currentGrade, visibleSubjectId, showToast, t.storageUnavailable]);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -658,6 +666,8 @@ export default function App() {
       retryMessageId = "",
       mode = answerMode,
       sourceLimit: requestedSourceLimit = sourceLimit,
+      customSystemPrompt = systemPrompt,
+      requestedAnswerInstructions = answerInstructions,
       pageTarget = null,
       grade: requestedGrade = currentGrade,
       subjectId: requestedSubjectId = visibleSubjectId,
@@ -696,6 +706,9 @@ export default function App() {
       activeRequest.current ||
       (activeBatch.current && activeBatch.current !== batchControl)
     ) return;
+    if (!retryMessageId && !batchControl && requestedAnswerInstructions) {
+      setAnswerInstructions("");
+    }
     const chat = activeChat;
     const messageId = retryMessageId || createId();
     const pageTargetFields = requestMode === "page_explain" ? {
@@ -709,6 +722,7 @@ export default function App() {
       text: question,
       mode: requestMode,
       sourceLimit: requestedSourceLimit,
+      answerInstructions: requestedAnswerInstructions,
       ...pageTargetFields,
       createdAt: Date.now(),
     };
@@ -730,6 +744,8 @@ export default function App() {
         question,
         mode: requestMode,
         sourceLimit: requestedSourceLimit,
+        systemPrompt: customSystemPrompt,
+        answerInstructions: requestedAnswerInstructions,
         splitQuestionInput: mode === "textbook" && !skipQuestionDetection,
         ...pageTargetFields,
       });
@@ -745,6 +761,8 @@ export default function App() {
         question,
         mode: requestMode,
         sourceLimit: requestedSourceLimit,
+        systemPrompt: customSystemPrompt,
+        answerInstructions: requestedAnswerInstructions,
         splitQuestionInput: mode === "textbook" && !skipQuestionDetection,
         ...pageTargetFields,
         text: "",
@@ -947,6 +965,7 @@ export default function App() {
               text,
               mode: itemMode,
               sourceLimit: requestedSourceLimit,
+              answerInstructions: requestedAnswerInstructions,
               ...pageFields,
               createdAt: Date.now(),
             };
@@ -959,6 +978,8 @@ export default function App() {
               question: text,
               mode: itemMode,
               sourceLimit: requestedSourceLimit,
+              systemPrompt: customSystemPrompt,
+              answerInstructions: requestedAnswerInstructions,
               splitQuestionInput: false,
               ...pageFields,
               text: "",
@@ -1010,6 +1031,8 @@ export default function App() {
                   retryMessageId: item.answer.id,
                   mode: item.mode,
                   sourceLimit: requestedSourceLimit,
+                  customSystemPrompt,
+                  requestedAnswerInstructions,
                   pageTarget: item.pageTarget,
                   grade: requestedGrade,
                   subjectId: requestedSubjectId,
@@ -1066,6 +1089,8 @@ export default function App() {
         question,
         history,
         ui_language: language,
+        system_prompt: customSystemPrompt,
+        answer_instructions: requestedAnswerInstructions,
       }, { signal: controller.signal });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
@@ -1135,7 +1160,10 @@ export default function App() {
       }, 4500);
       return;
     }
-    sendQuestion(draftValue);
+    sendQuestion(draftValue, {
+      customSystemPrompt: systemPrompt,
+      requestedAnswerInstructions: answerInstructions.trim(),
+    });
   }
 
   function onComposerKeyDown(event) {
@@ -1248,6 +1276,8 @@ export default function App() {
       retryMessageId: message.id,
       mode: message.mode ?? "textbook",
       sourceLimit: message.sourceLimit ?? 5,
+      customSystemPrompt: message.systemPrompt ?? systemPrompt,
+      requestedAnswerInstructions: message.answerInstructions ?? "",
       skipQuestionDetection: message.splitQuestionInput !== true,
       ...(pageTarget ?? {}),
     });
@@ -1529,6 +1559,12 @@ export default function App() {
                               : t.textbookModeWithSources(message.sourceLimit ?? 5)}
                         </span>
                         <p>{message.text}</p>
+                        {message.answerInstructions && (
+                          <div className="user-answer-instructions">
+                            <span>{t.answerInstructionsLabel}</span>
+                            <p>{message.answerInstructions}</p>
+                          </div>
+                        )}
                       </div>
                     </article>
                   ) : (
@@ -1734,6 +1770,35 @@ export default function App() {
               </label>
               {answerMode === "general" && <p className="general-mode-note">{t.generalModeNote}</p>}
             </div>
+            <details className="ai-instructions">
+              <summary>{t.aiInstructions}</summary>
+              <div className="ai-instructions-fields">
+                <label htmlFor="system-prompt">
+                  <span>{t.systemPromptLabel}</span>
+                  <textarea
+                    id="system-prompt"
+                    value={systemPrompt}
+                    maxLength={MAX_SYSTEM_PROMPT_LENGTH}
+                    disabled={requestPending || batchPending || !online}
+                    placeholder={t.systemPromptPlaceholder}
+                    onChange={(event) => setSystemPrompt(event.target.value)}
+                  />
+                  <small>{t.systemPromptHelp}</small>
+                </label>
+                <label htmlFor="answer-instructions">
+                  <span>{t.answerInstructionsLabel}</span>
+                  <textarea
+                    id="answer-instructions"
+                    value={answerInstructions}
+                    maxLength={MAX_ANSWER_INSTRUCTIONS_LENGTH}
+                    disabled={requestPending || batchPending || !online}
+                    placeholder={t.answerInstructionsPlaceholder}
+                    onChange={(event) => setAnswerInstructions(event.target.value)}
+                  />
+                  <small>{t.answerInstructionsHelp}</small>
+                </label>
+              </div>
+            </details>
             {selectionError && (
               <p className="composer-error" role="alert" aria-live="assertive">
                 {t.missingTextbookSelection}

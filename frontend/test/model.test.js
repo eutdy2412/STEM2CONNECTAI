@@ -4,6 +4,8 @@ import {
   createChat,
   groupChatsByActivity,
   isMissingTextbookSelection,
+  MAX_ANSWER_INSTRUCTIONS_LENGTH,
+  MAX_SYSTEM_PROMPT_LENGTH,
   normalizeChatTitle,
   nonEmptyChats,
   parseExplicitPageRange,
@@ -41,6 +43,20 @@ test("Textbook mode requires both grade and subject while General mode does not"
   assert.equal(isMissingTextbookSelection("textbook", "", "math"), true);
   assert.equal(isMissingTextbookSelection("textbook", "7", "math"), false);
   assert.equal(isMissingTextbookSelection("general", "", ""), false);
+});
+
+test("saved prompt preferences are restored and bounded", () => {
+  const saved = readSavedState({
+    getItem: () => JSON.stringify({
+      systemPrompt: "s".repeat(MAX_SYSTEM_PROMPT_LENGTH + 1),
+      answerInstructions: "a".repeat(MAX_ANSWER_INSTRUCTIONS_LENGTH + 1),
+    }),
+  });
+  assert.equal(saved.systemPrompt.length, MAX_SYSTEM_PROMPT_LENGTH);
+  assert.equal(saved.answerInstructions.length, MAX_ANSWER_INSTRUCTIONS_LENGTH);
+  assert.equal(readSavedState({
+    getItem: () => JSON.stringify({ systemPrompt: 42, answerInstructions: null }),
+  }).systemPrompt, "");
 });
 
 test("Medle reader labels distinguish unknown pages and ranges", () => {

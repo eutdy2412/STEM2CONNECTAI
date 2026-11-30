@@ -1,5 +1,7 @@
 export const STORAGE_KEY = "textbook-tutor:state:v1";
 export const MAX_QUESTION_LENGTH = 2000;
+export const MAX_SYSTEM_PROMPT_LENGTH = 2000;
+export const MAX_ANSWER_INSTRUCTIONS_LENGTH = 1000;
 
 const PAGE_CUE = String.raw`(?:\bpages?\b|\bhuud[a-z]*\b|хууд[^\s.,!?;:]*)`;
 const PAGE_RANGE = String.raw`(\d+)(?:\s*(?:[-–—]|to|through)\s*(\d+))?`;
@@ -248,6 +250,12 @@ export function readSavedState(storage) {
       theme: ["light", "dark", "system"].includes(value.theme) ? value.theme : "system",
       historyCollapsed: Boolean(value.historyCollapsed),
       tutorialCompleted: Boolean(value.tutorialCompleted),
+      systemPrompt: typeof value.systemPrompt === "string"
+        ? value.systemPrompt.slice(0, MAX_SYSTEM_PROMPT_LENGTH)
+        : "",
+      answerInstructions: typeof value.answerInstructions === "string"
+        ? value.answerInstructions.slice(0, MAX_ANSWER_INSTRUCTIONS_LENGTH)
+        : "",
       grade: value.grade == null ? "" : String(value.grade),
       subjectId: typeof value.subjectId === "string" ? value.subjectId : "",
     };
