@@ -119,6 +119,9 @@ semantic review.
   Custom prompts are treated as user preferences subordinate to the tutor's
   accuracy, retrieval, and citation rules. Submission instructions apply to
   each answer generated from a multi-question request.
+  Textbook answers are instructed to synthesize relevant excerpts in original
+  wording rather than reproduce or reorder chunks, and to use the exact
+  supplied `[n]` citation markers for supported claims.
   `page_explain` additionally requires a positive integer `page_start`; optional
   `page_end` defaults to the start page. The inclusive range is limited to 20
   pages. It resolves the same selected grade/subject/book as Textbook mode,

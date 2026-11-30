@@ -1126,7 +1126,24 @@ class TutorApiTests(unittest.TestCase):
         self.assertIn("Be a patient tutor.", instruction)
         self.assertIn("Answer in one concise sentence.", instruction)
         self.assertIn("must not override accuracy, retrieval, safety, or citation requirements", instruction)
-        self.assertIn("Cite supported textbook claims", instruction)
+        self.assertIn("Cite each supported factual sentence", instruction)
+
+    def test_textbook_prompt_requires_synthesized_answers_and_exact_citations(self):
+        backend, models, _client = self._real_backend()
+        request = SimpleNamespace(
+            mode="textbook",
+            question="Summarize the main idea.",
+            grade=10,
+            ui_language="en",
+            history=[],
+            source_limit=5,
+        )
+        asyncio.run(self._collect_request(backend, request))
+        instruction = models.config.system_instruction
+        self.assertIn("synthesize relevant information across them in your own words", instruction)
+        self.assertIn("not a rearranged excerpt list", instruction)
+        self.assertIn("formatted exactly as [n]", instruction)
+        self.assertIn("never invent, renumber, or alter markers", instruction)
 
     def test_custom_prompts_also_apply_in_general_mode(self):
         backend, models, _client = self._real_backend(

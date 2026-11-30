@@ -22,9 +22,12 @@ learning-outcome results have been measured.
 The browser prototype lets a student choose a grade and subject and submit a
 question. A FastAPI service is designed to retrieve matching text from a
 textbook index, ask a configured Gemini chat model to answer from those
-passages, and return source information with the response. The interface and
-backend are separate from an older Streamlit UI, whose adapter is not
-connected to the retrieval service.
+passages, synthesize a direct answer in its own words instead of returning a
+reordered list of chunks, and return exact `[n]` source markers with the
+response. Students can also save a response-style system prompt and add
+one-time instructions for each submission. The interface and backend are
+separate from an older Streamlit UI, whose adapter is not connected to the
+retrieval service.
 
 The local source inventory currently represents 12 selected books across
 grades 10 and 11—not 14 and not the full curriculum.

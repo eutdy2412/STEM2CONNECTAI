@@ -36,8 +36,9 @@ catalog is limited to 12 selected books, not the full curriculum.
 ## Key features
 
 - ✅ Choose a represented grade and subject from 12 selected books.
-- ✅ Textbook mode retrieves matching text and displays available source
-  excerpts and Medle reader page labels.
+- ✅ Textbook mode synthesizes relevant retrieved passages into a direct answer
+  in its own words, with exact `[n]` citations, source excerpts, and Medle page
+  labels—not a reordered list of raw chunks.
 - ✅ Textbook mode can separate up to 10 questions pasted together and answer
   each with its own textbook retrieval and citations.
 - ✅ Set a persistent response prompt and add one-time instructions that are
