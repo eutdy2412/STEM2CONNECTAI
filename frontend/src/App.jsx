@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import packageJson from "../package.json";
 import {
   consumeSSE,
   createInactivityTimer,
@@ -2718,6 +2719,14 @@ function HistoryPanel({
         >
           {!collapsed || drawer ? t.legalLink : <span className="visually-hidden">{t.legalLink}</span>}
         </button>
+        {(!collapsed || drawer) && (
+          <span
+            className="project-version"
+            title={`${t.projectVersion} ${packageJson.version}`}
+          >
+            v{packageJson.version}
+          </span>
+        )}
       </div>
     </nav>
   );

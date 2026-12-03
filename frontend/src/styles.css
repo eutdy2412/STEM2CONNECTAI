@@ -535,6 +535,16 @@ textarea:disabled {
   background: var(--bg-hover);
 }
 
+.project-version {
+  align-self: center;
+  margin-left: auto;
+  padding: 0 8px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .history-panel.is-collapsed .history-footer {
   justify-content: center;
 }
