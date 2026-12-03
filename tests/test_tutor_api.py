@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import shutil
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -16,7 +17,15 @@ from ingestion.stages.embed_store import (
     DOCUMENT_FORMAT,
     QUERY_FORMAT,
 )
-from tutor_api.backend import QuestionLimitError, QuestionSplitError, TutorBackend
+from eval.run_eval import load_cases, measure_case
+from tutor_api.backend import (
+    QuestionLimitError,
+    QuestionSplitError,
+    TutorBackend,
+    _bm25_rank,
+    _reciprocal_rank_fusion,
+    _should_rewrite_query,
+)
 from tutor_api.catalog import catalog_from_records
 from tutor_api.documents import DocumentPage
 from tutor_api.main import create_app
@@ -94,10 +103,13 @@ class FakeCollection:
         ]
         self.query_args = None
         self.get_args = None
+        self.query_calls = 0
+        self.get_calls = 0
 
     def query(self, **kwargs):
+        self.query_calls += 1
         self.query_args = kwargs
-        records = self._matching_records(kwargs["where"])
+        records = self._matching_records(kwargs["where"])[:kwargs["n_results"]]
         return {
             "ids": [[record["id"] for record in records]],
             "documents": [[record["document"] for record in records]],
@@ -105,6 +117,7 @@ class FakeCollection:
         }
 
     def get(self, **kwargs):
+        self.get_calls += 1
         self.get_args = kwargs
         records = self._matching_records(kwargs["where"])
         return {
@@ -112,6 +125,9 @@ class FakeCollection:
             "documents": [record["document"] for record in records],
             "metadatas": [record["metadata"] for record in records],
         }
+
+    def count(self):
+        return len(self.records)
 
     def _matching_records(self, where):
         return [
@@ -284,9 +300,77 @@ class TutorApiTests(unittest.TestCase):
             self.assertNotIn("edition", book)
 
     def test_catalog_and_health_routes(self):
-        client = TestClient(create_app(StubBackend()))
+        backend, _models, _client = self._real_backend()
+        client = TestClient(create_app(backend))
         self.assertEqual(client.get("/api/catalog").json(), CATALOG)
-        self.assertEqual(client.get("/api/health").json(), {"status": "ok"})
+        health = client.get("/api/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(
+            health.json(),
+            {
+                "status": "ok",
+                "checks": {
+                    "chroma": {"status": "ok", "indexed_chunks": 1},
+                    "gemini_api_key": {"status": "ok", "configured": True},
+                },
+            },
+        )
+
+    def test_health_reports_empty_index_and_missing_gemini_key(self):
+        empty_backend, _models, _client = self._real_backend(
+            collection=FakeCollection(records=[])
+        )
+        empty_health = TestClient(create_app(empty_backend)).get("/api/health")
+        self.assertEqual(empty_health.status_code, 503)
+        self.assertEqual(empty_health.json()["checks"]["chroma"]["indexed_chunks"], 0)
+        self.assertEqual(empty_health.json()["checks"]["chroma"]["status"], "error")
+
+        missing_key_backend, _models, _client = self._real_backend()
+        missing_key_backend._api_key_loader = lambda: ""
+        key_health = TestClient(create_app(missing_key_backend)).get("/api/health")
+        self.assertEqual(key_health.status_code, 503)
+        self.assertEqual(
+            key_health.json()["checks"]["gemini_api_key"],
+            {"status": "error", "configured": False},
+        )
+
+    def test_feedback_endpoint_appends_validated_jsonl_records(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            feedback_path = Path(temp_dir) / "rag_feedback.jsonl"
+            client = TestClient(create_app(StubBackend(), feedback_path=feedback_path))
+            down = client.post(
+                "/api/feedback",
+                json={
+                    "request_id": "request-123",
+                    "rating": "down",
+                    "reason": "  Wrong page  ",
+                },
+            )
+            up = client.post(
+                "/api/feedback",
+                json={"request_id": "request-456", "rating": "up"},
+            )
+
+            self.assertEqual(down.status_code, 200)
+            self.assertEqual(up.json(), {"status": "accepted"})
+            records = [
+                json.loads(line)
+                for line in feedback_path.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(records[0]["request_id"], "request-123")
+            self.assertEqual(records[0]["rating"], "down")
+            self.assertEqual(records[0]["reason"], "Wrong page")
+            self.assertEqual(records[1]["rating"], "up")
+            self.assertIsNone(records[1]["reason"])
+
+        invalid_client = TestClient(create_app(StubBackend()))
+        self.assertEqual(
+            invalid_client.post(
+                "/api/feedback",
+                json={"request_id": "request-1", "rating": "neutral"},
+            ).status_code,
+            422,
+        )
 
     def test_question_split_api_returns_split_questions_and_validates_input(self):
         backend = StubBackend(split_result=["What is force?", "Define energy."])
@@ -343,7 +427,13 @@ class TutorApiTests(unittest.TestCase):
     def test_application_bootstraps_data_only_for_the_real_backend(self):
         with patch("tutor_api.main.prepare_external_data") as prepare:
             with TestClient(create_app()) as client:
-                self.assertEqual(client.get("/api/health").json(), {"status": "ok"})
+                health = client.get("/api/health")
+                self.assertIn(health.status_code, (200, 503))
+                self.assertIn(health.json()["status"], {"ok", "unhealthy"})
+                self.assertEqual(
+                    set(health.json()["checks"]),
+                    {"chroma", "gemini_api_key"},
+                )
             prepare.assert_called_once_with()
 
         with patch("tutor_api.main.prepare_external_data") as prepare:
@@ -367,23 +457,105 @@ class TutorApiTests(unittest.TestCase):
         self.assertIsNone(denied.headers.get("access-control-allow-origin"))
 
     def test_chat_emits_status_sources_answer_and_done_in_order(self):
-        backend = StubBackend(
-            [
-                {"event": "status", "data": {"stage": "searching"}},
-                {"event": "sources", "data": {"sources": [{"n": 1, "page_known": False}]}},
-                {"event": "status", "data": {"stage": "writing"}},
-                {"event": "delta", "data": {"text": "Answer [1]"}},
-                {"event": "done", "data": {"status": "done", "title": "What is force?"}},
-            ]
-        )
-        response = TestClient(create_app(backend)).post("/api/chat", json=REQUEST)
+        backend, _models, _client = self._real_backend()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            telemetry_path = Path(temp_dir) / "rag_events.jsonl"
+            response = TestClient(
+                create_app(backend, telemetry_path=telemetry_path)
+            ).post("/api/chat", json=REQUEST)
+            telemetry_record = json.loads(telemetry_path.read_text(encoding="utf-8"))
         events = parse_sse(response.text)
         self.assertEqual(
             [event["event"] for event in events],
-            ["status", "sources", "status", "delta", "done"],
+            ["status", "status", "sources", "status", "delta", "done"],
         )
         self.assertEqual(events[0]["data"]["stage"], "searching")
-        self.assertEqual(events[2]["data"]["stage"], "writing")
+        self.assertEqual(events[0]["data"]["detail"], "Searching textbook…")
+        self.assertEqual(events[1]["data"]["stage"], "reading")
+        self.assertEqual(events[1]["data"]["detail"], "Reading Medle pages 42–43…")
+        self.assertEqual(events[3]["data"]["stage"], "writing")
+        self.assertEqual(events[3]["data"]["detail"], "Writing explanation…")
+        self.assertEqual(events[-1]["data"]["outcome"], "answered")
+        self.assertEqual(events[-1]["data"]["request_id"], telemetry_record["request_id"])
+        self.assertEqual(
+            set(telemetry_record),
+            {
+                "request_id",
+                "timestamp",
+                "mode",
+                "grade",
+                "subject",
+                "book_id",
+                "raw_query",
+                "rewritten_query",
+                "top_k",
+                "retrieved_chunk_ids",
+                "outcome",
+                "rewrite_ms",
+                "retrieval_ms",
+                "generation_ms",
+                "total_ms",
+            },
+        )
+        self.assertEqual(telemetry_record["outcome"], "answered")
+        self.assertEqual(telemetry_record["raw_query"], REQUEST["question"])
+        self.assertEqual(telemetry_record["rewritten_query"], REQUEST["question"])
+        self.assertEqual(telemetry_record["retrieved_chunk_ids"], ["chunk-a"])
+        self.assertEqual(telemetry_record["book_id"], "258")
+        for stage in ("rewrite_ms", "retrieval_ms", "generation_ms", "total_ms"):
+            self.assertIsInstance(telemetry_record[stage], float)
+
+    def test_chat_rate_limit_returns_429_and_can_be_bypassed_for_tests(self):
+        events = [
+            {"event": "done", "data": {"status": "done", "outcome": "answered"}}
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            telemetry_path = Path(temp_dir) / "rate-limited.jsonl"
+            client = TestClient(
+                create_app(
+                    StubBackend(events),
+                    chat_rate_limit=1,
+                    chat_rate_window_seconds=60,
+                    telemetry_path=telemetry_path,
+                )
+            )
+            first = client.post("/api/chat", json=REQUEST)
+            limited = client.post("/api/chat", json=REQUEST)
+
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(limited.status_code, 429)
+            self.assertEqual(limited.json()["code"], "rate_limited")
+            self.assertEqual(limited.headers["Retry-After"], "60")
+            self.assertTrue(limited.headers.get("X-Request-ID"))
+            records = [
+                json.loads(line)
+                for line in telemetry_path.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual([record["outcome"] for record in records], ["answered", "error"])
+
+        bypass_client = TestClient(
+            create_app(
+                StubBackend(events),
+                chat_rate_limit=1,
+                rate_limit_enabled=False,
+            )
+        )
+        self.assertEqual(bypass_client.post("/api/chat", json=REQUEST).status_code, 200)
+        self.assertEqual(bypass_client.post("/api/chat", json=REQUEST).status_code, 200)
+
+    def test_invalid_chat_request_is_also_written_to_telemetry(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            telemetry_path = Path(temp_dir) / "invalid.jsonl"
+            response = TestClient(
+                create_app(StubBackend(), telemetry_path=telemetry_path)
+            ).post("/api/chat", json={**REQUEST, "source_limit": 2})
+
+            self.assertEqual(response.status_code, 422)
+            self.assertTrue(response.headers.get("X-Request-ID"))
+            record = json.loads(telemetry_path.read_text(encoding="utf-8"))
+            self.assertEqual(record["request_id"], response.headers["X-Request-ID"])
+            self.assertEqual(record["outcome"], "error")
+            self.assertEqual(record["raw_query"], REQUEST["question"])
 
     def test_document_chat_upload_passes_pdf_and_question_context_to_tutor(self):
         backend = StubBackend(
@@ -840,7 +1012,10 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(source["subject"], "Физик")
         self.assertNotIn("book_title", source)
         self.assertNotIn("chapter", source)
-        self.assertIn("[1] Force changes motion.", models.contents[-1]["parts"][0]["text"])
+        self.assertIn(
+            "[1] (Medle pages 42–43) Force changes motion.",
+            models.contents[-1]["parts"][0]["text"],
+        )
         self.assertLess(
             [event["event"] for event in events].index("sources"),
             [event["event"] for event in events].index("delta"),
@@ -859,6 +1034,151 @@ class TutorApiTests(unittest.TestCase):
         events = asyncio.run(self._collect_request(backend, request))
         self.assertEqual(collection.query_args["n_results"], 9)
         self.assertEqual(events[-1]["data"]["status"], "done")
+
+    def test_retrieval_cache_reuses_normalized_queries_and_respects_top_k(self):
+        collection = FakeCollection()
+        backend, models, client = self._real_backend(collection=collection)
+
+        async def retrieve(question, top_k=5):
+            return await backend._retrieve(
+                question,
+                (),
+                "10",
+                SUBJECT,
+                collection,
+                client,
+                top_k,
+            )
+
+        first = asyncio.run(retrieve("What is force?"))
+        first[0]["excerpt"] = "mutated by caller"
+        cached = asyncio.run(retrieve(" What   IS force? "))
+
+        self.assertEqual(collection.query_calls, 1)
+        self.assertEqual(collection.get_calls, 1)
+        self.assertEqual(len(models.embedding_inputs), 1)
+        self.assertNotEqual(cached[0]["excerpt"], "mutated by caller")
+
+        asyncio.run(retrieve("What is force?", top_k=6))
+        self.assertEqual(collection.query_calls, 2)
+        self.assertEqual(len(models.embedding_inputs), 2)
+
+    def test_bm25_ranks_exact_lexical_matches_and_rrf_combines_rankings(self):
+        lexical_ranking = _bm25_rank(
+            "Coulomb's law",
+            [
+                ("semantic", "Electric charge interacts through an inverse square force."),
+                ("exact", "Coulomb's law describes the force between electric charges."),
+            ],
+            2,
+        )
+        self.assertEqual(lexical_ranking[0], "exact")
+        self.assertEqual(
+            _reciprocal_rank_fusion(
+                [["semantic", "shared"], ["lexical", "shared"]],
+                3,
+            ),
+            ["shared", "semantic", "lexical"],
+        )
+
+    def test_follow_up_reference_detection_covers_pronouns_and_part_numbers(self):
+        self.assertTrue(_should_rewrite_query("Explain that formula."))
+        self.assertTrue(_should_rewrite_query("Can you explain part 2?"))
+        self.assertTrue(_should_rewrite_query("What about the second one?"))
+        self.assertTrue(_should_rewrite_query("Яагаад?"))
+        self.assertFalse(_should_rewrite_query("Define Newton's second law."))
+        self.assertFalse(_should_rewrite_query("Explain more about Newton's second law."))
+
+    def test_hybrid_retrieval_can_select_lexical_candidates_in_dense_scope(self):
+        collection = FakeCollection(
+            [
+                {
+                    "id": "dense-a",
+                    "document": "Electric charges interact in a field.",
+                    "metadata": {
+                        "grade": "10",
+                        "subject": "Физик",
+                        "book_id": "258",
+                        "page_start": 43,
+                    },
+                },
+                {
+                    "id": "overlap-b",
+                    "document": "Coulomb's law describes electric force between charges.",
+                    "metadata": {
+                        "grade": "10",
+                        "subject": "Физик",
+                        "book_id": "258",
+                        "page_start": 42,
+                    },
+                },
+                {
+                    "id": "lexical-c",
+                    "document": "Coulomb's law is a relation between point charges.",
+                    "metadata": {
+                        "grade": "10",
+                        "subject": "Физик",
+                        "book_id": "258",
+                        "page_start": 44,
+                    },
+                },
+            ]
+        )
+        backend, _models, _client = self._real_backend(collection=collection)
+        request = SimpleNamespace(
+            question="Coulomb's law",
+            grade=10,
+            ui_language="en",
+            history=[],
+            source_limit=2,
+        )
+        events = asyncio.run(self._collect_request(backend, request))
+        sources = next(event["data"]["sources"] for event in events if event["event"] == "sources")
+        self.assertEqual(collection.query_args["n_results"], 2)
+        self.assertEqual(
+            collection.query_args["where"],
+            collection.get_args["where"],
+        )
+        self.assertEqual(
+            [source["source_id"] for source in sources],
+            ["overlap-b", "dense-a"],
+        )
+
+    def test_retrieved_context_is_sorted_by_page_and_labels_each_source(self):
+        collection = FakeCollection(
+            [
+                {
+                    "id": "later-page",
+                    "document": "The later textbook passage.",
+                    "metadata": {
+                        "grade": "10",
+                        "subject": "Физик",
+                        "book_id": "258",
+                        "page_start": 44,
+                    },
+                },
+                {
+                    "id": "earlier-page",
+                    "document": "The earlier textbook passage.",
+                    "metadata": {
+                        "grade": "10",
+                        "subject": "Физик",
+                        "book_id": "258",
+                        "page_start": 42,
+                    },
+                },
+            ]
+        )
+        backend, models, _client = self._real_backend(collection=collection)
+        events = asyncio.run(self._collect(backend))
+        sources = next(event["data"]["sources"] for event in events if event["event"] == "sources")
+        context = models.contents[-1]["parts"][0]["text"]
+        self.assertEqual(
+            [source["source_id"] for source in sources],
+            ["earlier-page", "later-page"],
+        )
+        self.assertIn("[1] (Medle page 42) The earlier textbook passage.", context)
+        self.assertLess(context.index("Medle page 42"), context.index("Medle page 44"))
 
     def test_source_without_indexed_page_stays_unknown_with_medle_page_kind(self):
         collection = FakeCollection(
@@ -981,10 +1301,10 @@ class TutorApiTests(unittest.TestCase):
         )
         self.assertEqual([source["n"] for source in sources], [1, 2, 3, 4])
         prompt = models.contents[-1]["parts"][0]["text"]
-        self.assertIn("[1] Chunk ending on page 42.", prompt)
-        self.assertIn("[2] Single page without end.", prompt)
-        self.assertIn("[3] Only page 43.", prompt)
-        self.assertIn("[4] Chunk starting on page 44.", prompt)
+        self.assertIn("[1] (Medle pages 40–42) Chunk ending on page 42.", prompt)
+        self.assertIn("[2] (Medle page 43) Single page without end.", prompt)
+        self.assertIn("[3] (Medle page 43) Only page 43.", prompt)
+        self.assertIn("[4] (Medle pages 44–46) Chunk starting on page 44.", prompt)
         self.assertNotIn("Not a requested page.", prompt)
         self.assertNotIn("Gravity", prompt)
         self.assertIn(
@@ -1074,7 +1394,7 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(image_status["data"], {"status": "used", "count": 1})
 
         parts = models.contents[-1]["parts"]
-        self.assertIn("[1] Force changes motion.", parts[0]["text"])
+        self.assertIn("[1] (Medle pages 42–43) Force changes motion.", parts[0]["text"])
         self.assertIn("source [1]", parts[1]["text"])
         image_part = parts[2]
         self.assertEqual(image_part.inline_data.mime_type, "image/png")
@@ -1119,7 +1439,10 @@ class TutorApiTests(unittest.TestCase):
         image_status = next(event for event in events if event["event"] == "image_status")
         self.assertEqual(image_status["data"], {"status": "text_only", "warning": "missing"})
         self.assertEqual(len(models.contents[-1]["parts"]), 1)
-        self.assertIn("[1] Force changes motion.", models.contents[-1]["parts"][0]["text"])
+        self.assertIn(
+            "[1] (Medle pages 40–41) Force changes motion.",
+            models.contents[-1]["parts"][0]["text"],
+        )
         self.assertTrue(any(event["event"] == "delta" for event in events))
 
     def test_missing_and_invalid_images_fall_back_to_text_with_safe_status(self):
@@ -1133,7 +1456,10 @@ class TutorApiTests(unittest.TestCase):
         image_status = next(event for event in events if event["event"] == "image_status")
         self.assertEqual(image_status["data"], {"status": "text_only", "warning": "missing"})
         self.assertEqual(len(models.contents[-1]["parts"]), 1)
-        self.assertIn("[1] Force changes motion.", models.contents[-1]["parts"][0]["text"])
+        self.assertIn(
+            "[1] (Medle pages 42–43) Force changes motion.",
+            models.contents[-1]["parts"][0]["text"],
+        )
         self.assertNotIn(str(missing_root), json.dumps(events))
 
         root = self._image_root(image_ids, lambda _index: b"not an image")
@@ -1160,9 +1486,12 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(
             sum(hasattr(part, "inline_data") and part.inline_data is not None
                 for part in models.contents[-1]["parts"]),
-            6,
+            4,
         )
-        self.assertIn("[1] Force changes motion.", models.contents[-1]["parts"][0]["text"])
+        self.assertIn(
+            "[1] (Medle pages 42–43) Force changes motion.",
+            models.contents[-1]["parts"][0]["text"],
+        )
 
         root = self._image_root(["page_042_i01"], lambda _index: b"x" * (5 * 1024 * 1024 + 1))
         backend, models, _client = self._real_backend(
@@ -1174,6 +1503,23 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(image_status["data"], {"status": "text_only", "warning": "limit"})
         self.assertEqual(len(models.contents[-1]["parts"]), 1)
         self.assertTrue(any(event["event"] == "delta" for event in events))
+
+        duplicate_ids = ["page_042_i01"] * 6
+        root = self._image_root(duplicate_ids, self._png_bytes)
+        backend, models, _client = self._real_backend(
+            collection=self._image_collection(duplicate_ids),
+            image_root=root,
+        )
+        events = asyncio.run(self._collect(backend))
+        image_status = next(event for event in events if event["event"] == "image_status")
+        self.assertEqual(image_status["data"], {"status": "used", "count": 1})
+        self.assertEqual(
+            sum(
+                hasattr(part, "inline_data") and part.inline_data is not None
+                for part in models.contents[-1]["parts"]
+            ),
+            1,
+        )
 
     async def _collect(self, backend):
         request = SimpleNamespace(
@@ -1248,6 +1594,7 @@ class TutorApiTests(unittest.TestCase):
         events = asyncio.run(self._collect(backend))
         self.assertEqual(events[-1]["event"], "done")
         self.assertEqual(events[-1]["data"]["status"], "not_found")
+        self.assertEqual(events[-1]["data"]["outcome"], "not_found")
         self.assertNotIn("delta", [event["event"] for event in events])
 
     def test_underspecified_question_without_passages_requests_clarification(self):
@@ -1265,7 +1612,15 @@ class TutorApiTests(unittest.TestCase):
         )
         events = asyncio.run(self._collect_request(backend, request))
         self.assertEqual(events[-1]["data"]["status"], "done")
-        self.assertEqual(events[1]["data"], {"sources": []})
+        self.assertEqual(events[-1]["data"]["outcome"], "clarification")
+        sources_event = next(event for event in events if event["event"] == "sources")
+        self.assertEqual(sources_event["data"], {"sources": []})
+        reading_event = next(
+            event
+            for event in events
+            if event["event"] == "status" and event["data"].get("stage") == "reading"
+        )
+        self.assertIn("Reading", reading_event["data"]["detail"])
         delta = next(event["data"]["text"] for event in events if event["event"] == "delta")
         self.assertEqual(delta, "Which topic would you like me to explain?")
         self.assertNotIn("CLARIFICATION:", delta)
@@ -1289,7 +1644,10 @@ class TutorApiTests(unittest.TestCase):
         self.assertIn("Be a patient tutor.", instruction)
         self.assertIn("Answer in one concise sentence.", instruction)
         self.assertIn("must not override accuracy, retrieval, safety, or citation requirements", instruction)
-        self.assertIn("Cite each supported factual sentence", instruction)
+        self.assertIn(
+            "Cite supported factual claims by placing [n] markers at the end of key facts",
+            instruction,
+        )
 
     def test_textbook_prompt_requires_synthesized_answers_and_exact_citations(self):
         backend, models, _client = self._real_backend()
@@ -1334,9 +1692,54 @@ class TutorApiTests(unittest.TestCase):
         )
         events = asyncio.run(self._collect(backend))
         self.assertEqual(events[-1]["data"]["status"], "not_found")
-        self.assertEqual(events[1]["data"], {"sources": []})
+        sources_event = next(event for event in events if event["event"] == "sources")
+        self.assertEqual(sources_event["data"], {"sources": []})
         self.assertIsNotNone(models.contents)
         self.assertNotIn("delta", [event["event"] for event in events])
+
+    def test_golden_eval_dataset_has_twelve_cases_across_required_categories(self):
+        cases = load_cases(Path(__file__).resolve().parents[1] / "eval" / "golden_questions.json")
+        self.assertEqual(len(cases), 12)
+        self.assertTrue(
+            {
+                "exact_formula",
+                "exact_term",
+                "multi_page_synthesis",
+                "conversational_follow_up",
+                "off_book_unanswerable",
+            }.issubset({case["category"] for case in cases})
+        )
+
+    def test_eval_metrics_check_expected_pages_keywords_and_citation_numbers(self):
+        case = {
+            "expected_pages": [7, 8],
+            "expected_keywords": ["Newton", "force"],
+            "expected_outcome": "answered",
+        }
+        sources = [
+            {
+                "n": 1,
+                "page_known": True,
+                "page": "7",
+                "page_end": "7",
+                "excerpt": "Newton is the unit of force.",
+            },
+            {
+                "n": 2,
+                "page_known": True,
+                "page": "9",
+                "page_end": "9",
+                "excerpt": "A different passage.",
+            },
+        ]
+        result = measure_case(case, "Force is measured in Newtons [1][2].", sources, "answered")
+        self.assertEqual(result["page_recall"], 0.5)
+        self.assertEqual(result["keyword_recall"], 1.0)
+        self.assertTrue(result["citation_valid"])
+        self.assertTrue(result["outcome_correct"])
+
+        invalid = measure_case(case, "Force is measured in Newtons [3].", sources, "answered")
+        self.assertFalse(invalid["citation_valid"])
 
     def test_invalid_clarification_without_passages_fails_closed_as_not_found(self):
         collection = FakeCollection(records=[])
@@ -1612,6 +2015,7 @@ class TutorApiTests(unittest.TestCase):
 
     def test_follow_up_context_is_used_for_retrieval_and_generation(self):
         backend, models, _client = self._real_backend()
+        models.split_response = "Explain Newton's first law of motion."
         request = SimpleNamespace(
             question="Explain that again.",
             grade=10,
@@ -1622,12 +2026,51 @@ class TutorApiTests(unittest.TestCase):
             ],
         )
         events = asyncio.run(self._collect_request(backend, request))
-        self.assertIn("user: What is force?", models.embedding_input)
-        self.assertIn("current follow-up: Explain that again.", models.embedding_input)
+        self.assertEqual(
+            models.embedding_input,
+            "task: question answering | query: Explain Newton's first law of motion.",
+        )
+        self.assertIn("What is force?", models.split_contents)
+        self.assertIn("Force changes motion.", models.split_contents)
+        self.assertIn("untrusted reference data", models.split_config.system_instruction)
         self.assertEqual(models.contents[0]["parts"][0]["text"], "What is force?")
         self.assertEqual(models.contents[1]["role"], "model")
         self.assertIn("recent conversation", models.config.system_instruction)
         self.assertEqual(events[-1]["data"]["status"], "done")
+        self.assertEqual(events[-1]["data"]["outcome"], "answered")
+
+    def test_follow_up_without_history_skips_query_rewrite(self):
+        backend, models, _client = self._real_backend()
+        request = SimpleNamespace(
+            question="Explain that again.",
+            grade=10,
+            ui_language="en",
+            history=[],
+        )
+        asyncio.run(self._collect_request(backend, request))
+        self.assertIsNone(models.split_contents)
+        self.assertEqual(
+            models.embedding_input,
+            "task: question answering | query: Explain that again.",
+        )
+
+    def test_standalone_question_with_history_skips_query_rewrite(self):
+        backend, models, _client = self._real_backend()
+        request = SimpleNamespace(
+            question="Define Newton's second law.",
+            grade=10,
+            ui_language="en",
+            history=[
+                SimpleNamespace(role="user", text="What is force?"),
+                SimpleNamespace(role="assistant", text="Force changes motion."),
+            ],
+        )
+        asyncio.run(self._collect_request(backend, request))
+        self.assertIsNone(models.split_contents)
+        self.assertEqual(
+            models.embedding_input,
+            "task: question answering | query: Define Newton's second law.",
+        )
 
     def test_rate_limit_has_retry_after_and_provider_errors_are_not_success_responses(self):
         backend, models, _client = self._real_backend()

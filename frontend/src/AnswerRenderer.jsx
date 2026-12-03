@@ -4,7 +4,6 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { getCopy } from "./i18n.js";
 import {
-  sourceCatalogLabel,
   sourcePageLabel,
   validCitationNumbers,
 } from "./model.js";
@@ -21,9 +20,22 @@ const rawHtmlAsText = () => (tree) => {
   visit(tree);
 };
 
-export default function AnswerRenderer({ answer, sources, catalog, language, onSource }) {
-  const allowed = validCitationNumbers(answer, sources);
-  const sourceByNumber = new Map((sources ?? []).map((source) => [Number(source.n), source]));
+export default function AnswerRenderer({
+  answer = "",
+  sources = [],
+  language = "en",
+  onSource,
+  messageId = "",
+  requestId = "",
+  outcome = "",
+  feedbackState = "",
+  onFeedback,
+} = {}) {
+  const safeAnswer = typeof answer === "string" ? answer : "";
+  const safeSources = Array.isArray(sources) ? sources : [];
+  const allowed = validCitationNumbers(safeAnswer, safeSources);
+  const sourceByNumber = new Map(safeSources.map((source) => [Number(source?.n), source]));
+  const t = getCopy(language);
   const citationPlugin = () => (tree) => {
     const visit = (node) => {
       if (!Array.isArray(node.children) || ["code", "inlineCode", "math", "inlineMath"].includes(node.type)) return;
@@ -55,44 +67,120 @@ export default function AnswerRenderer({ answer, sources, catalog, language, onS
     visit(tree);
   };
 
+  const feedbackEnabled = outcome === "answered" && Boolean(requestId && messageId);
+  const feedbackDisabled = ["submitting", "submitted"].includes(feedbackState);
+  const reasonGroupId = `feedback-reasons-${messageId}`;
+
   return (
-    <ReactMarkdown
-      skipHtml
-      remarkPlugins={[remarkGfm, remarkMath, rawHtmlAsText, citationPlugin]}
-      rehypePlugins={[rehypeKatex]}
-      components={{
-        a({ href = "", children, ...props }) {
-          const match = href.match(/^#citation-(\d+)$/);
-          if (match) {
-            const number = Number(match[1]);
-            const source = sourceByNumber.get(number);
-            const page = sourcePageLabel(source, language);
-            const book = sourceCatalogLabel(source, catalog, language);
-            const excerpt = typeof source?.excerpt === "string" ? source.excerpt : "";
-            const excerptPreview = excerpt
-              ? ` · ${excerpt.slice(0, 120)}${excerpt.length > 120 ? "…" : ""}`
-              : "";
+    <>
+      <ReactMarkdown
+        skipHtml
+        remarkPlugins={[remarkGfm, remarkMath, rawHtmlAsText, citationPlugin]}
+        rehypePlugins={[rehypeKatex]}
+        components={{
+          a({ href = "", children, ...props }) {
+            const match = href.match(/^#citation-(\d+)$/);
+            if (match) {
+              const number = Number(match[1]);
+              const source = sourceByNumber.get(number);
+              const page = sourcePageLabel(source, language);
+              return (
+                <sup className="citation-marker">
+                  <button
+                    type="button"
+                    className="citation"
+                    aria-label={t.source(number, page)}
+                    title={page}
+                    onClick={() => onSource?.(number)}
+                  >
+                    {children}
+                  </button>
+                </sup>
+              );
+            }
             return (
-              <button
-                type="button"
-                className="citation"
-                aria-label={getCopy(language).source(number, page)}
-                title={`${book} · ${page}${excerptPreview}`}
-                onClick={() => onSource(number)}
-              >
+              <a href={href} rel="noreferrer noopener" target="_blank" {...props}>
                 {children}
-              </button>
+              </a>
             );
-          }
-          return (
-            <a href={href} rel="noreferrer noopener" target="_blank" {...props}>
-              {children}
-            </a>
-          );
-        },
-      }}
-    >
-      {answer}
-    </ReactMarkdown>
+          },
+        }}
+      >
+        {safeAnswer}
+      </ReactMarkdown>
+      {feedbackEnabled && (
+        <div className="answer-feedback" role="group" aria-label={t.feedbackPrompt}>
+          {feedbackState === "submitted" ? (
+            <p className="feedback-confirmation" role="status">{t.feedbackThanks}</p>
+          ) : (
+            <>
+              <span className="feedback-prompt">{t.feedbackPrompt}</span>
+              <div className="feedback-rating-actions">
+                <button
+                  type="button"
+                  className="feedback-rating"
+                  aria-label={t.feedbackGood}
+                  title={t.feedbackGood}
+                  disabled={feedbackDisabled}
+                  onClick={() => onFeedback?.("submit", "up")}
+                >
+                  <span aria-hidden="true">👍</span>
+                  <span>{t.feedbackGood}</span>
+                </button>
+                <button
+                  type="button"
+                  className="feedback-rating"
+                  aria-label={t.feedbackBad}
+                  title={t.feedbackBad}
+                  aria-expanded={feedbackState === "choosing"}
+                  aria-controls={feedbackState === "choosing" ? reasonGroupId : undefined}
+                  disabled={feedbackDisabled}
+                  onClick={() => onFeedback?.(
+                    feedbackState === "choosing" ? "close" : "choose",
+                  )}
+                >
+                  <span aria-hidden="true">👎</span>
+                  <span>{t.feedbackBad}</span>
+                </button>
+              </div>
+              {feedbackState === "choosing" && (
+                <div
+                  className="feedback-reasons"
+                  id={reasonGroupId}
+                  role="group"
+                  aria-label={t.feedbackReasonsLabel}
+                >
+                  {t.feedbackReasons.map((reason) => (
+                    <button
+                      type="button"
+                      className="feedback-reason"
+                      key={reason.value}
+                      onClick={() => onFeedback?.("submit", "down", reason.value)}
+                    >
+                      {reason.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {feedbackState === "submitting" && (
+                <span className="feedback-confirmation" role="status">{t.feedbackSending}</span>
+              )}
+              {feedbackState === "error" && (
+                <span className="feedback-error" role="alert">
+                  {t.feedbackFailed}
+                  <button
+                    type="button"
+                    className="feedback-retry"
+                    onClick={() => onFeedback?.("retry")}
+                  >
+                    {t.retry}
+                  </button>
+                </span>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </>
   );
 }

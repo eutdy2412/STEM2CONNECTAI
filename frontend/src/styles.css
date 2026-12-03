@@ -866,18 +866,32 @@ textarea:disabled {
   text-align: left;
 }
 
-.citation {
-  display: inline;
-  margin: 0 0 0 3px;
-  padding: 0 4px;
+.citation-marker {
+  margin-left: 0.12em;
+  white-space: nowrap;
   vertical-align: super;
+  font-size: 0.72em;
+  line-height: 0;
+}
+
+.citation {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 1px 4px;
+  vertical-align: baseline;
   color: var(--primary);
   background: var(--primary-tint);
-  border: 0;
-  border-radius: 5px;
-  font-size: 12px;
-  line-height: 1.4;
+  border: 1px solid color-mix(in srgb, var(--primary) 18%, transparent);
+  border-radius: 999px;
+  font-size: inherit;
+  line-height: 1.2;
   cursor: pointer;
+}
+
+.citation:hover {
+  background: color-mix(in srgb, var(--primary) 16%, var(--bg));
 }
 
 .typing-cursor {
@@ -947,6 +961,15 @@ textarea:disabled {
   border-color: color-mix(in srgb, var(--info) 28%, var(--border));
 }
 
+.answer-state-card {
+  max-width: 650px;
+}
+
+.answer-state-card > div {
+  min-width: 0;
+  flex: 1;
+}
+
 .notice-box p,
 .error-box p {
   margin: 3px 0 0;
@@ -959,6 +982,141 @@ textarea:disabled {
 
 .notice-box p {
   color: var(--text-muted);
+}
+
+.answer-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 9px;
+}
+
+.answer-state-action {
+  min-height: 32px;
+  padding: 0 10px;
+  color: var(--primary);
+  background: var(--bg);
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border));
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.answer-state-action:hover:not(:disabled) {
+  background: var(--primary-tint);
+}
+
+.clarification-text {
+  margin-top: 6px !important;
+  color: var(--text) !important;
+}
+
+.study-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.study-action-label {
+  margin-right: 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.study-action {
+  min-height: 30px;
+  padding: 0 9px;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+
+.study-action:hover:not(:disabled) {
+  color: var(--primary);
+  background: var(--primary-tint);
+  border-color: color-mix(in srgb, var(--primary) 24%, var(--border));
+}
+
+.answer-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 11px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.feedback-prompt,
+.feedback-confirmation,
+.feedback-error {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.feedback-rating-actions,
+.feedback-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.feedback-rating,
+.feedback-reason,
+.feedback-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 29px;
+  padding: 0 9px;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.feedback-rating:hover:not(:disabled),
+.feedback-reason:hover:not(:disabled),
+.feedback-retry:hover:not(:disabled) {
+  color: var(--primary);
+  background: var(--primary-tint);
+  border-color: color-mix(in srgb, var(--primary) 24%, var(--border));
+}
+
+.feedback-rating:focus-visible,
+.feedback-reason:focus-visible,
+.feedback-retry:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.feedback-rating:disabled,
+.feedback-reason:disabled {
+  cursor: wait;
+  opacity: 0.62;
+}
+
+.feedback-confirmation {
+  color: var(--success, var(--text-muted));
+}
+
+.feedback-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--error);
+}
+
+.feedback-retry {
+  min-height: 25px;
+  color: var(--error);
 }
 
 .error-box {
@@ -2028,15 +2186,10 @@ textarea:disabled {
     min-height: 44px;
   }
 
-  .citation {
-    display: inline-grid;
-    min-width: 32px;
-    min-height: 32px;
-    margin: 0 1px;
-    padding: 0;
-    place-items: center;
-    line-height: 32px;
-    vertical-align: middle;
+  .citation::after {
+    position: absolute;
+    inset: -8px 0;
+    content: "";
     touch-action: manipulation;
   }
 

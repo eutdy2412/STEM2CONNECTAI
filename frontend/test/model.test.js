@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   createChat,
   groupChatsByActivity,
+  isClarificationResponse,
   isMissingTextbookSelection,
   MAX_ANSWER_INSTRUCTIONS_LENGTH,
   MAX_SYSTEM_PROMPT_LENGTH,
@@ -26,6 +27,7 @@ import {
   createInactivityTimer,
   decodeSSEFrame,
   postDocumentChat,
+  postFeedback,
   postQuestionSplit,
   splitSSEFrames,
   waitForApiReady,
@@ -320,6 +322,33 @@ test("citations only link to sources supplied for that answer", () => {
   );
 });
 
+test("citation matching tolerates missing answer and source fields", () => {
+  assert.deepEqual([...validCitationNumbers(undefined, null)], []);
+  assert.deepEqual([...validCitationNumbers("[1]", [{ n: 1 }, null])], [1]);
+});
+
+test("clarification rendering uses the explicit completed-message outcome", () => {
+  assert.equal(isClarificationResponse({ status: "done", text: "Which formula do you mean?" }), false);
+  assert.equal(isClarificationResponse({
+    status: "done",
+    outcome: "clarification",
+    text: "Please clarify the formula.",
+  }), true);
+  assert.equal(isClarificationResponse({
+    status: "done",
+    outcome: "answered",
+    text: "Is this the formula?",
+  }), false);
+  assert.equal(isClarificationResponse({
+    status: "done",
+    outcome: "not_found",
+    text: "Could you clarify?",
+  }), false);
+  assert.equal(isClarificationResponse({ status: "writing", text: "Which formula do you mean?" }), false);
+  assert.equal(isClarificationResponse({ status: "done", text: "Claim [1]?" }), false);
+  assert.equal(isClarificationResponse({ status: "done", text: "What do you mean? What topic?" }), false);
+});
+
 test("image status warnings distinguish text-only and partial image context", () => {
   assert.match(
     imageStatusWarning({ status: "text_only", warning: "missing" }, "en"),
@@ -398,6 +427,7 @@ test("saved in-flight answers become stopped after a reload", () => {
           { id: "a1", role: "assistant", status: "writing", text: "Partial" },
           { id: "a2", role: "assistant", status: "splitting", text: "" },
           { id: "a3", role: "assistant", status: "queued", text: "" },
+          { id: "a4", role: "assistant", status: "reading", text: "" },
         ],
       }],
     }),
@@ -406,6 +436,7 @@ test("saved in-flight answers become stopped after a reload", () => {
   assert.equal(saved.chats[0].messages[0].text, "Partial");
   assert.equal(saved.chats[0].messages[1].status, "stopped");
   assert.equal(saved.chats[0].messages[2].status, "stopped");
+  assert.equal(saved.chats[0].messages[3].status, "stopped");
 });
 
 test("page-explain retry restores its original book after a selection change and reload", () => {
@@ -503,6 +534,30 @@ test("question splitting posts only the input text and UI language", async () =>
     ui_language: "mn",
   });
   assert.ok(request.options.signal instanceof AbortSignal);
+});
+
+test("answer feedback posts the request ID, rating, and optional reason", async () => {
+  let request;
+  const expectedResponse = { ok: true };
+  const response = await postFeedback(
+    { request_id: "request-123", rating: "down", reason: " Wrong page " },
+    {
+      fetchImpl: async (url, options) => {
+        request = { url, options };
+        return expectedResponse;
+      },
+    },
+  );
+
+  assert.equal(response, expectedResponse);
+  assert.equal(request.url, "/api/feedback");
+  assert.equal(request.options.method, "POST");
+  assert.equal(request.options.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(request.options.body), {
+    request_id: "request-123",
+    rating: "down",
+    reason: "Wrong page",
+  });
 });
 
 test("API readiness retries temporary failures every five seconds until ready", async () => {

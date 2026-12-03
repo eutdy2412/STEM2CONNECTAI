@@ -5,8 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
+import threading
+import time
+import uuid
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Literal, Union
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -15,7 +21,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, PrivateAttr, ValidationError, root_validator, validator
 
-from .backend import QuestionLimitError, TutorBackend, error_event
+from .backend import (
+    QuestionLimitError,
+    RagRequestTelemetry,
+    TutorBackend,
+    append_feedback_event,
+    error_event,
+)
 from .data_bootstrap import prepare_external_data
 from .documents import (
     MAX_DOCUMENT_BYTES,
@@ -26,6 +38,34 @@ from .documents import (
 
 
 logger = logging.getLogger(__name__)
+
+
+class _SlidingWindowRateLimiter:
+    def __init__(self, max_requests: int, window_seconds: float) -> None:
+        if max_requests < 1 or window_seconds <= 0:
+            raise ValueError("Rate-limit count and window must be positive.")
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._requests: OrderedDict[str, deque[float]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def consume(self, client_ip: str) -> int | None:
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            requests = self._requests.setdefault(client_ip, deque())
+            self._requests.move_to_end(client_ip)
+            while requests and requests[0] <= cutoff:
+                requests.popleft()
+            if not requests:
+                self._requests.pop(client_ip, None)
+                requests = self._requests.setdefault(client_ip, deque())
+            if len(requests) >= self.max_requests:
+                return max(1, math.ceil(self.window_seconds - (now - requests[0])))
+            requests.append(now)
+            while len(self._requests) > 10_000:
+                self._requests.popitem(last=False)
+            return None
 
 
 class HistoryMessage(BaseModel):
@@ -57,6 +97,7 @@ class ChatRequest(BaseModel):
     document_pages: list[DocumentPage] = Field(default_factory=list, exclude=True)
     document_name: str = Field(default="Uploaded PDF", max_length=128, exclude=True)
     _document_pdf: bytes | None = PrivateAttr(default=None)
+    _telemetry: Any = PrivateAttr(default=None)
 
     @validator("grade", pre=True)
     def valid_grade(cls, value: Any) -> Any:
@@ -155,6 +196,27 @@ class SplitQuestionsRequest(BaseModel):
         return value.strip()
 
 
+class FeedbackRequest(BaseModel):
+    request_id: str = Field(min_length=1, max_length=128)
+    rating: Literal["up", "down"]
+    reason: Union[str, None] = Field(default=None, max_length=500)
+
+    @validator("request_id")
+    def non_blank_request_id(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A request ID is required.")
+        return value
+
+    @validator("reason", pre=True)
+    def normalize_reason(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Feedback reason must be text.")
+        return value.strip() or None
+
+
 def _error(
     code: str,
     message: str,
@@ -188,7 +250,15 @@ def _subject_for_request(catalog: dict[str, Any], grade: str, subject_id: str) -
     return None
 
 
-def create_app(backend: Any | None = None) -> FastAPI:
+def create_app(
+    backend: Any | None = None,
+    *,
+    chat_rate_limit: int = 20,
+    chat_rate_window_seconds: float = 60,
+    rate_limit_enabled: bool = True,
+    telemetry_path: str | Path | None = None,
+    feedback_path: str | Path | None = None,
+) -> FastAPI:
     tutor = backend or TutorBackend()
 
     @asynccontextmanager
@@ -198,6 +268,13 @@ def create_app(backend: Any | None = None) -> FastAPI:
         yield
 
     app = FastAPI(title="Textbook Tutor API", version="1.0.0", lifespan=lifespan)
+    app.state.chat_rate_limiter = (
+        _SlidingWindowRateLimiter(chat_rate_limit, chat_rate_window_seconds)
+        if rate_limit_enabled
+        else None
+    )
+    app.state.telemetry_path = Path(telemetry_path) if telemetry_path is not None else None
+    app.state.feedback_path = Path(feedback_path) if feedback_path is not None else None
     origins = [
         origin.strip()
         for origin in os.environ.get(
@@ -215,19 +292,81 @@ def create_app(backend: Any | None = None) -> FastAPI:
     )
 
     @app.exception_handler(RequestValidationError)
-    async def validation_error(_request: Request, _error: RequestValidationError) -> JSONResponse:
-        return _error_response(
+    async def validation_error(request: Request, _error: RequestValidationError) -> JSONResponse:
+        request_id = str(uuid.uuid4())
+        if request.url.path == "/api/chat":
+            try:
+                body = json.loads(await request.body())
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                body = {}
+            if not isinstance(body, dict):
+                body = {}
+            RagRequestTelemetry(
+                request_id=request_id,
+                mode=str(body.get("mode", "textbook")),
+                grade=body.get("grade"),
+                subject=body.get("subject_id"),
+                book_id=None,
+                raw_query=body.get("question", "") if isinstance(body.get("question"), str) else "",
+                top_k=body.get("source_limit"),
+                log_path=app.state.telemetry_path,
+            ).finish("error")
+        response = _error_response(
             "invalid",
             "Enter a question of 1–2,000 characters, choose valid options for the selected mode, and select en or mn.",
             422,
         )
+        if request.url.path == "/api/chat":
+            response.headers["X-Request-ID"] = request_id
+        return response
 
     def _error_response(code: str, message: str, status_code: int) -> JSONResponse:
         return _error(code, message, status_code)
 
     @app.get("/api/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health() -> JSONResponse:
+        health_check = getattr(tutor, "health_status", None)
+        if not callable(health_check):
+            details = {
+                "status": "unhealthy",
+                "checks": {
+                    "chroma": {"status": "unavailable", "indexed_chunks": None},
+                    "gemini_api_key": {"status": "unavailable", "configured": False},
+                },
+            }
+        else:
+            try:
+                details = await asyncio.to_thread(health_check)
+            except Exception:
+                logger.exception("Could not run backend health checks")
+                details = {
+                    "status": "unhealthy",
+                    "checks": {
+                        "chroma": {"status": "error", "indexed_chunks": None},
+                        "gemini_api_key": {"status": "error", "configured": False},
+                    },
+                }
+        return JSONResponse(
+            status_code=200 if details.get("status") == "ok" else 503,
+            content=details,
+        )
+
+    @app.post("/api/feedback")
+    async def feedback(payload: FeedbackRequest) -> Any:
+        try:
+            append_feedback_event(
+                request_id=payload.request_id,
+                rating=payload.rating,
+                reason=payload.reason,
+                log_path=app.state.feedback_path,
+            )
+        except RuntimeError:
+            return _error(
+                "server",
+                "Feedback could not be saved. Please try again.",
+                503,
+            )
+        return {"status": "accepted"}
 
     @app.get("/api/catalog")
     async def catalog() -> Any:
@@ -261,9 +400,45 @@ def create_app(backend: Any | None = None) -> FastAPI:
         return {"questions": questions}
 
     @app.post("/api/chat")
-    async def chat(payload: ChatRequest) -> Any:
+    async def chat(request: Request, payload: ChatRequest) -> Any:
+        request_id = str(uuid.uuid4())
+        client_ip = request.client.host if request.client else "unknown"
+        telemetry = RagRequestTelemetry(
+            request_id=request_id,
+            mode=payload.mode,
+            grade=payload.grade,
+            subject=payload.subject_id,
+            raw_query=payload.question,
+            top_k=payload.source_limit,
+            log_path=app.state.telemetry_path,
+        )
+
+        def chat_error(
+            code: str,
+            message: str,
+            status_code: int,
+            retry_after: int | None = None,
+        ) -> JSONResponse:
+            telemetry.finish("error")
+            response = _error(code, message, status_code, retry_after=retry_after)
+            response.headers["X-Request-ID"] = request_id
+            if retry_after is not None:
+                response.headers["Retry-After"] = str(retry_after)
+            return response
+
+        limiter = app.state.chat_rate_limiter
+        if limiter is not None:
+            retry_after = limiter.consume(client_ip)
+            if retry_after is not None:
+                return chat_error(
+                    "rate_limited",
+                    "Too many chat requests. Please try again shortly.",
+                    429,
+                    retry_after=retry_after,
+                )
+
         if payload.mode == "document":
-            return _error(
+            return chat_error(
                 "invalid",
                 "Upload a PDF through /api/document-chat.",
                 400,
@@ -272,23 +447,57 @@ def create_app(backend: Any | None = None) -> FastAPI:
         if payload.mode in {"textbook", "page_explain"}:
             grade = str(payload.grade).strip()
             if not grade.isdecimal():
-                return _error("invalid", "Choose a grade available in the catalog.", 400)
+                return chat_error("invalid", "Choose a grade available in the catalog.", 400)
             try:
                 catalog_data = tutor.catalog()
             except Exception:
                 logger.exception("Could not load textbook catalog for chat")
-                return _error("server", "The textbook catalog is temporarily unavailable.", 503)
+                return chat_error(
+                    "server",
+                    "The textbook catalog is temporarily unavailable.",
+                    503,
+                )
             subject = _subject_for_request(catalog_data, grade, payload.subject_id)
             if subject is None or subject.get("source_subject") is None or not subject.get("book_id"):
-                return _error("invalid", "Choose a subject available for this grade.", 400)
+                return chat_error(
+                    "invalid",
+                    "Choose a subject available for this grade.",
+                    400,
+                )
+            telemetry.subject = subject.get("source_subject")
+            telemetry.book_id = str(subject.get("book_id"))
 
         # The browser may retain an older transcript; only the last ten messages
         # are forwarded to retrieval/generation.
         payload.history = payload.history[-10:]
+        payload._telemetry = telemetry
 
         async def event_stream():
-            async for event in tutor.chat_events(payload, subject):
-                yield _sse(event)
+            outcome = "error"
+            try:
+                async for event in tutor.chat_events(payload, subject):
+                    outgoing = {**event, "data": dict(event.get("data") or {})}
+                    if outgoing.get("event") == "done":
+                        data = outgoing["data"]
+                        data["request_id"] = request_id
+                        outcome = data.get("outcome")
+                        if outcome not in {
+                            "answered",
+                            "clarification",
+                            "not_found",
+                            "error",
+                        }:
+                            outcome = (
+                                "not_found"
+                                if data.get("status") == "not_found"
+                                else "answered"
+                            )
+                            data["outcome"] = outcome
+                    elif outgoing.get("event") == "error":
+                        outcome = "error"
+                    yield _sse(outgoing)
+            finally:
+                telemetry.finish(outcome)
 
         return StreamingResponse(
             event_stream(),
@@ -296,6 +505,7 @@ def create_app(backend: Any | None = None) -> FastAPI:
             headers={
                 "Cache-Control": "no-cache, no-transform",
                 "X-Accel-Buffering": "no",
+                "X-Request-ID": request_id,
             },
         )
 

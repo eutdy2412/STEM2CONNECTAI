@@ -192,16 +192,21 @@ export function sourceCatalogLabel(source, catalog, language = "en") {
 
 export function validCitationNumbers(answer, sources = []) {
   const available = new Set(
-    sources
+    (Array.isArray(sources) ? sources : [])
       .map((source) => Number(source?.n))
       .filter((number) => Number.isInteger(number) && number > 0),
   );
   const found = new Set();
+  if (typeof answer !== "string") return found;
   for (const match of answer.matchAll(/\[(\d+)\]/g)) {
     const number = Number(match[1]);
     if (available.has(number)) found.add(number);
   }
   return found;
+}
+
+export function isClarificationResponse(message) {
+  return message?.status === "done" && message?.outcome === "clarification";
 }
 
 export function groupChatsByActivity(chats = [], now = Date.now()) {
@@ -246,7 +251,7 @@ export function readSavedState(storage) {
         ...chat,
         messages: chat.messages.map((message) => (
           message?.role === "assistant"
-          && ["queued", "searching", "splitting", "writing"].includes(message.status)
+          && ["queued", "searching", "reading", "splitting", "writing"].includes(message.status)
             ? { ...message, status: "stopped" }
             : message
         )),

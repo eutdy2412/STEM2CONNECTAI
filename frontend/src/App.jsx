@@ -5,6 +5,7 @@ import {
   loadCatalog,
   postChat,
   postDocumentChat,
+  postFeedback,
   postQuestionSplit,
   waitForApiReady,
 } from "./api.js";
@@ -14,6 +15,7 @@ import {
   createChat,
   createId,
   groupChatsByActivity,
+  isClarificationResponse,
   isMissingTextbookSelection,
   MAX_ANSWER_INSTRUCTIONS_LENGTH,
   MAX_DOCUMENT_BYTES,
@@ -42,6 +44,11 @@ const TUTORIAL_STEP_COUNT = 8;
 const STREAM_INACTIVITY_TIMEOUT_MS = 30000;
 const WARMUP_MESSAGE_DELAY_MS = 8000;
 const AnswerRenderer = lazy(() => import("./AnswerRenderer.jsx"));
+
+function higherSourceLimit(currentLimit) {
+  const current = Number(currentLimit) || 5;
+  return SOURCE_LIMIT_OPTIONS.find((limit) => limit >= Math.max(10, current + 1)) ?? null;
+}
 
 function initialState() {
   const saved = readSavedState();
@@ -187,6 +194,7 @@ export default function App() {
   const [clock, setClock] = useState(Date.now());
   const activeRequest = useRef(null);
   const activeBatch = useRef(null);
+  const feedbackRequests = useRef(new Set());
   const toastTimeout = useRef(null);
   const toastDeadline = useRef(0);
   const toastRemaining = useRef(4000);
@@ -225,7 +233,7 @@ export default function App() {
   const selectedSources = selectedMessage?.sources ?? [];
   const latestMessage = lastAssistant;
   const isGenerating = batchPending
-    || Boolean(latestMessage && ["searching", "splitting", "writing"].includes(latestMessage.status));
+    || Boolean(latestMessage && ["searching", "reading", "splitting", "writing"].includes(latestMessage.status));
   const currentCooldownSeconds = latestMessage?.error?.code === "rate_limited"
     ? Math.max(0, Math.ceil(((latestMessage.error.retryAt ?? 0) - clock) / 1000))
     : 0;
@@ -669,7 +677,7 @@ export default function App() {
   function stopBatchMessages(batch) {
     for (const messageId of batch.messageIds ?? []) {
       patchMessage(batch.chatId, messageId, (message) => (
-        ["queued", "searching", "splitting", "writing"].includes(message.status)
+        ["queued", "searching", "reading", "splitting", "writing"].includes(message.status)
           ? { ...message, status: "stopped", warmingUp: false }
           : message
       ));
@@ -801,6 +809,9 @@ export default function App() {
       }
       patchMessage(chat.id, retryMessageId, {
         status: "searching",
+        outcome: "",
+        requestId: "",
+        statusDetail: "",
         warmingUp: false,
         statusStartedAt: Date.now(),
         text: "",
@@ -808,6 +819,9 @@ export default function App() {
         error: null,
         notFoundReason: "",
         imageStatus: null,
+        feedbackState: "",
+        feedbackRating: "",
+        feedbackReason: "",
         question,
         mode: resolvedMode,
         sourceLimit: requestedSourceLimit,
@@ -845,6 +859,12 @@ export default function App() {
         text: "",
         sources: [],
         imageStatus: null,
+        outcome: "",
+        requestId: "",
+        statusDetail: "",
+        feedbackState: "",
+        feedbackRating: "",
+        feedbackReason: "",
         createdAt: Date.now(),
       };
       patchChat(chat.id, (current) => ({
@@ -887,6 +907,8 @@ export default function App() {
       window.clearTimeout(request.warmupTimer);
       patchMessage(chat.id, messageId, {
         status: "error",
+        outcome: "error",
+        statusDetail: "",
         error: { code: "timeout", message: t.timeout },
       });
       setRequestPending(false);
@@ -903,9 +925,12 @@ export default function App() {
       request.timeout.reset();
       const data = typeof event.data === "object" && event.data !== null ? event.data : {};
       if (event.event === "status") {
-        if (data.stage === "writing" || data.stage === "searching") {
+        if (["writing", "reading", "searching"].includes(data.stage)) {
           patchMessage(chat.id, messageId, {
-            status: resolvedMode === "general" ? "writing" : data.stage,
+            status: resolvedMode === "general" && data.stage === "searching"
+              ? "writing"
+              : data.stage,
+            statusDetail: typeof data.detail === "string" ? data.detail : "",
             statusStartedAt: Date.now(),
           });
         }
@@ -929,9 +954,31 @@ export default function App() {
         }));
       } else if (event.event === "done") {
         terminalEvent = true;
-        const status = data.status === "not_found" ? "not_found" : "done";
+        const outcome = ["answered", "clarification", "not_found", "error"].includes(data.outcome)
+          ? data.outcome
+          : data.status === "not_found"
+            ? "not_found"
+            : data.status === "error"
+              ? "error"
+              : "answered";
+        const status = outcome === "not_found"
+          ? "not_found"
+          : outcome === "error"
+            ? "error"
+            : "done";
         patchMessage(chat.id, messageId, {
           status,
+          outcome,
+          requestId: typeof data.request_id === "string" && data.request_id.trim()
+            ? data.request_id
+            : "",
+          statusDetail: "",
+          ...(outcome === "error"
+            ? { error: { code: "server", message: t.serverError } }
+            : {}),
+          feedbackState: "",
+          feedbackRating: "",
+          feedbackReason: "",
           notFoundReason: typeof data.reason === "string" ? data.reason : "",
         });
         patchChat(chat.id, (current) => ({
@@ -959,6 +1006,8 @@ export default function App() {
         if (request.batchControl) request.batchControl.cancelled = true;
         patchMessage(chat.id, messageId, {
           status: "error",
+          outcome: "error",
+          statusDetail: "",
           error: {
             code,
             message: localizedError(code, t, seconds),
@@ -979,6 +1028,8 @@ export default function App() {
       const message = localizedError(code, t, seconds);
       patchMessage(chat.id, messageId, {
         status: "error",
+        outcome: "error",
+        statusDetail: "",
         error: {
           code,
           message,
@@ -1215,6 +1266,8 @@ export default function App() {
         if (!terminalEvent && activeRequest.current === request) {
           patchMessage(chat.id, messageId, {
             status: "error",
+            outcome: "error",
+            statusDetail: "",
             error: {
               code: receivedEvent ? "interrupted" : "server",
               message: receivedEvent ? t.interrupted : t.serverError,
@@ -1226,10 +1279,17 @@ export default function App() {
       } else {
         const payload = await response.json();
         receivedEvent = true;
+        const outcome = ["answered", "clarification", "not_found", "error"].includes(payload.outcome)
+          ? payload.outcome
+          : payload.status === "not_found"
+            ? "not_found"
+            : "answered";
         patchMessage(chat.id, messageId, {
           text: typeof payload.answer === "string" ? payload.answer : "",
           sources: Array.isArray(payload.sources) ? payload.sources : [],
-          status: payload.status === "not_found" ? "not_found" : "done",
+          outcome,
+          requestId: typeof payload.request_id === "string" ? payload.request_id : "",
+          status: outcome === "not_found" ? "not_found" : outcome === "error" ? "error" : "done",
         });
         setRequestPending(false);
         activeRequest.current = null;
@@ -1242,6 +1302,8 @@ export default function App() {
       const code = receivedEvent ? "interrupted" : "server";
       patchMessage(chat.id, messageId, {
         status: "error",
+        outcome: "error",
+        statusDetail: "",
         error: { code, message: localizedError(code, t) },
       });
       setRequestPending(false);
@@ -1381,7 +1443,7 @@ export default function App() {
     setRenameDraft("");
   }
 
-  function retryMessage(message) {
+  function retryMessage(message, sourceLimitOverride = null) {
     const wait = Math.max(0, Math.ceil(((message.error?.retryAt ?? 0) - clock) / 1000));
     if (wait > 0) return;
     if (message.mode === "document" && !selectedDocument) {
@@ -1393,7 +1455,7 @@ export default function App() {
     sendQuestion(message.question, {
       retryMessageId: message.id,
       mode: message.mode ?? "textbook",
-      sourceLimit: message.sourceLimit ?? 5,
+      sourceLimit: sourceLimitOverride ?? message.sourceLimit ?? 5,
       customSystemPrompt: message.systemPrompt ?? systemPrompt,
       requestedAnswerInstructions: message.answerInstructions ?? "",
       skipQuestionDetection: message.splitQuestionInput !== true,
@@ -1406,6 +1468,95 @@ export default function App() {
         : {}),
       ...(pageTarget ?? {}),
     });
+  }
+
+  function replyToClarification() {
+    composerRef.current?.focus();
+  }
+
+  function preparePageExplanation() {
+    storeDraft(t.pageExplainDraft);
+    setSrAnnouncement(t.pageExplainHint);
+    requestAnimationFrame(() => {
+      composerRef.current?.focus();
+      const position = t.pageExplainDraft.length;
+      composerRef.current?.setSelectionRange(position, position);
+    });
+  }
+
+  function sendStudyPrompt(message, question) {
+    const mode = message.mode === "page_explain" ? "textbook" : message.mode ?? "textbook";
+    if (mode === "document" && !selectedDocument) return;
+    sendQuestion(question, {
+      mode,
+      sourceLimit: message.sourceLimit ?? 5,
+      customSystemPrompt: message.systemPrompt ?? systemPrompt,
+      requestedAnswerInstructions: "",
+      skipQuestionDetection: true,
+      ...(mode === "document" ? {
+        documentFile: selectedDocument,
+        documentUseTextbook: message.documentUseTextbook === true,
+        documentPageRange: message.documentPageRange ?? null,
+      } : {}),
+    });
+  }
+
+  async function submitAnswerFeedback(message, rating, reason = "") {
+    const requestId = message.requestId;
+    const chatId = activeChatId;
+    if (
+      !requestId
+      || !["up", "down"].includes(rating)
+      || feedbackRequests.current.has(requestId)
+      || message.feedbackState === "submitted"
+    ) return;
+    feedbackRequests.current.add(requestId);
+    patchMessage(chatId, message.id, {
+      feedbackState: "submitting",
+      feedbackRating: rating,
+      feedbackReason: reason,
+    });
+    try {
+      const response = await postFeedback({
+        request_id: requestId,
+        rating,
+        ...(reason ? { reason } : {}),
+      });
+      if (!response.ok) throw new Error("feedback");
+      const result = await response.json();
+      if (result?.status !== "accepted") throw new Error("feedback");
+      patchMessage(chatId, message.id, { feedbackState: "submitted" });
+      setSrAnnouncement(t.feedbackThanks);
+    } catch {
+      patchMessage(chatId, message.id, { feedbackState: "error" });
+      setSrAnnouncement(t.feedbackFailed);
+    } finally {
+      feedbackRequests.current.delete(requestId);
+    }
+  }
+
+  function handleAnswerFeedback(message, action, rating, reason = "") {
+    if (action === "choose") {
+      patchMessage(activeChatId, message.id, {
+        feedbackState: "choosing",
+        feedbackRating: "down",
+        feedbackReason: "",
+      });
+    } else if (action === "close") {
+      patchMessage(activeChatId, message.id, {
+        feedbackState: "",
+        feedbackRating: "",
+        feedbackReason: "",
+      });
+    } else if (action === "retry") {
+      submitAnswerFeedback(
+        message,
+        message.feedbackRating,
+        message.feedbackReason,
+      );
+    } else if (action === "submit") {
+      submitAnswerFeedback(message, rating, reason);
+    }
   }
 
   function explainSourcePage(source) {
@@ -1715,38 +1866,51 @@ export default function App() {
                       <div className="assistant-avatar" aria-hidden="true"><Icon name="book" size={16} /></div>
                       <div className="assistant-content">
                         <span className="visually-hidden">{t.tutor}: </span>
-                        {message.warmingUp && ["searching", "splitting", "writing"].includes(message.status) && (
+                        {message.warmingUp && ["searching", "reading", "splitting", "writing"].includes(message.status) && (
                           <div className="status-searching" role="status">
                             <span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>
                             <span>{t.wakingUp}</span>
                           </div>
                         )}
-                        {!message.warmingUp && ["searching", "splitting"].includes(message.status) && !message.text && (
-                          <div className="status-searching" aria-hidden="true">
+                        {!message.warmingUp && ["searching", "reading", "splitting"].includes(message.status) && !message.text && (
+                          <div className="status-searching" role="status">
                             <span className="loading-dots" aria-hidden="true"><i /><i /><i /></span>
                             <span>{message.status === "splitting"
                               ? t.splittingQuestions
-                              : message.mode === "general"
-                                ? t.startedGeneral
-                                : message.mode === "document"
-                                  ? t.readingDocument
-                                : Date.now() - (message.statusStartedAt ?? message.createdAt) > 8000
-                                  ? t.stillSearching
-                                  : t.searching}</span>
+                              : message.statusDetail
+                                || (message.status === "reading"
+                                  ? t.reading
+                                  : message.mode === "general"
+                                    ? t.startedGeneral
+                                    : message.mode === "document"
+                                      ? t.readingDocument
+                                      : Date.now() - (message.statusStartedAt ?? message.createdAt) > 8000
+                                        ? t.stillSearching
+                                        : t.searching)}</span>
                           </div>
                         )}
                         {message.status === "queued" && (
                           <div className="status-searching" role="status">{t.queuedQuestion}</div>
                         )}
-                        {message.text && (
+                        {message.text
+                          && !isClarificationResponse(message)
+                          && message.outcome !== "not_found"
+                          && message.outcome !== "error"
+                          && message.status !== "not_found" && (
                           <div className="markdown-answer">
                             <Suspense fallback={<p className="markdown-answer">{message.text}</p>}>
                               <AnswerRenderer
                                 answer={message.text}
                                 sources={message.sources}
-                                catalog={catalog}
                                 language={language}
                                 onSource={(number) => openSource(message.id, number)}
+                                messageId={message.id}
+                                requestId={message.requestId}
+                                outcome={message.outcome}
+                                feedbackState={message.feedbackState}
+                                onFeedback={(action, rating, reason) => (
+                                  handleAnswerFeedback(message, action, rating, reason)
+                                )}
                               />
                             </Suspense>
                             {message.status === "writing" && <span className="typing-cursor" aria-hidden="true">▍</span>}
@@ -1754,7 +1918,7 @@ export default function App() {
                         )}
                         {!message.warmingUp && message.status === "writing" && !message.text && (
                           <div className="status-writing" role="status">
-                            {message.mode === "general" ? t.startedGeneral : t.writing}
+                            {message.statusDetail || (message.mode === "general" ? t.startedGeneral : t.writing)}
                           </div>
                         )}
                         {imageStatusWarning(message.imageStatus, language) && (
@@ -1763,9 +1927,9 @@ export default function App() {
                           </p>
                         )}
                         {message.status === "stopped" && <span className="status-label">{t.stopped}</span>}
-                        {message.status === "not_found" && (
-                          <div className="notice-box" role="status">
-                            <Icon name="book" size={18} />
+                        {(message.outcome === "not_found" || message.status === "not_found") && (
+                          <div className="notice-box answer-state-card" role="status">
+                            <span aria-hidden="true"><Icon name="book" size={18} /></span>
                             <div>
                               <strong>{message.mode === "document"
                                 ? message.documentUseTextbook
@@ -1775,6 +1939,53 @@ export default function App() {
                                   : t.documentNotFound
                                 : t.notFound(sourceCatalogLabel({ grade: currentGrade, book_id: activeSubject?.book_id, subject: activeSubject?.subject }, catalog, language))}</strong>
                               <p>{t.notFoundHint}</p>
+                              {message.mode === "textbook" && <p>{t.pageExplainHint}</p>}
+                              <div className="answer-state-actions">
+                                {higherSourceLimit(message.sourceLimit)
+                                  && (message.mode === "textbook"
+                                    || message.mode === "document"
+                                      && message.documentUseTextbook
+                                      && selectedDocument)
+                                  && message.notFoundReason !== "no_questions" && (
+                                  <button
+                                    type="button"
+                                    className="answer-state-action"
+                                    disabled={isGenerating || !online || currentCooldownSeconds > 0}
+                                    onClick={() => retryMessage(message, higherSourceLimit(message.sourceLimit))}
+                                  >
+                                    {t.moreSourcesRetry(higherSourceLimit(message.sourceLimit))}
+                                  </button>
+                                )}
+                                {message.mode === "textbook" && (
+                                  <button
+                                    type="button"
+                                    className="answer-state-action"
+                                    disabled={!online}
+                                    onClick={preparePageExplanation}
+                                  >
+                                    {t.pageExplainAction}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                        {isClarificationResponse(message) && (
+                          <div className="notice-box answer-state-card clarification-card" role="status">
+                            <span aria-hidden="true"><Icon name="book" size={18} /></span>
+                            <div>
+                              <strong>{t.clarificationTitle}</strong>
+                              <p className="clarification-text">{message.text}</p>
+                              <p>{t.clarificationHint}</p>
+                              <div className="answer-state-actions">
+                                <button
+                                  type="button"
+                                  className="answer-state-action"
+                                  onClick={replyToClarification}
+                                >
+                                  {t.clarificationReply}
+                                </button>
+                              </div>
                             </div>
                           </div>
                         )}
@@ -1798,7 +2009,12 @@ export default function App() {
                             </div>
                           </div>
                         )}
-                        {message.status === "done" && message.mode !== "general" && !message.sources?.length && (
+                        {message.status === "done"
+                          && message.outcome !== "not_found"
+                          && message.outcome !== "error"
+                          && message.mode !== "general"
+                          && !message.sources?.length
+                          && !isClarificationResponse(message) && (
                           <p className="missing-source-warning" role="note">ⓘ {t.noPageWarning}</p>
                         )}
                         {message.sources?.length > 0 && (
@@ -1818,7 +2034,28 @@ export default function App() {
                             ))}
                           </div>
                         )}
-                        {!["queued", "searching", "splitting", "writing"].includes(message.status) && (
+                        {message.status === "done"
+                          && message.outcome === "answered"
+                          && message.text
+                          && !isClarificationResponse(message)
+                          && (message.mode !== "document" || selectedDocument)
+                          && (
+                            <div className="study-action-bar" role="group" aria-label={t.studyActionsLabel}>
+                              <span className="study-action-label">{t.studyActionsLabel}</span>
+                              {t.studyPrompts.map((prompt) => (
+                                <button
+                                  type="button"
+                                  className="study-action"
+                                  key={prompt.label}
+                                  disabled={isGenerating || !online || currentCooldownSeconds > 0}
+                                  onClick={() => sendStudyPrompt(message, prompt.question)}
+                                >
+                                  {prompt.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        {!["queued", "searching", "reading", "splitting", "writing"].includes(message.status) && (
                           <div className="message-actions" aria-label={`${t.tutor} actions`}>
                             <button type="button" className="quiet-button" aria-label={copiedMessageId === message.id ? t.copied : t.copy} title={copiedMessageId === message.id ? t.copied : t.copy} onClick={() => copyAnswer(message)}>
                               <Icon name={copiedMessageId === message.id ? "check" : "copy"} size={16} />
@@ -2429,7 +2666,7 @@ function HistoryPanel({
                 <button type="button" className="history-chat-button" aria-current={activeChatId === chat.id ? "page" : undefined} title={chat.title || t.newChat} onClick={() => onChoose(chat)}>
                   <span className="history-chat-title">
                     <span className="history-chat-title-text">{chat.title || t.newChat}</span>
-                    {["queued", "searching", "splitting", "writing"].includes(chat.messages.at(-1)?.status) && (
+                    {["queued", "searching", "reading", "splitting", "writing"].includes(chat.messages.at(-1)?.status) && (
                       <span className="history-generating-dot" role="status" aria-label={t.searching} />
                     )}
                   </span>
@@ -2569,13 +2806,15 @@ function SourcesPanel({
             <Icon name="book" size={30} />
             <p>{t.emptySources}</p>
           </div>
-        ) : ["queued", "searching", "splitting", "writing"].includes(selectedMessage.status) && !sources.length ? (
+        ) : ["queued", "searching", "reading", "splitting", "writing"].includes(selectedMessage.status) && !sources.length ? (
           <div className="source-loading" aria-hidden="true">
-            <p>{selectedMessage.status === "queued"
+            <p>{selectedMessage.statusDetail || (selectedMessage.status === "queued"
               ? t.queuedQuestion
               : selectedMessage.status === "splitting"
                 ? t.splittingQuestions
-                : selectedMessage.mode === "general" ? t.startedGeneral : t.searching}</p>
+                : selectedMessage.status === "reading"
+                  ? t.reading
+                  : selectedMessage.mode === "general" ? t.startedGeneral : t.searching)}</p>
             <span /><span /><span />
           </div>
         ) : selectedMessage.status === "not_found" ? (

@@ -1,0 +1,188 @@
+[
+  {
+    "id": "uniform-motion-distance-formula",
+    "category": "exact_formula",
+    "grade": 10,
+    "subject_id": "grade-10-book-258",
+    "source_subject": "Физик",
+    "book_id": "258",
+    "ui_language": "mn",
+    "question": "Жигд хөдөлгөөний хурд-хугацааны графикаас замыг ямар томьёогоор олдог вэ?",
+    "history": [],
+    "expected_pages": [19],
+    "expected_keywords": ["s = υ", "зам", "хугацаа"],
+    "expected_outcome": "answered"
+  },
+  {
+    "id": "uniform-acceleration-velocity-formula",
+    "category": "exact_formula",
+    "grade": 10,
+    "subject_id": "grade-10-book-258",
+    "source_subject": "Физик",
+    "book_id": "258",
+    "ui_language": "mn",
+    "question": "Жигд хурдатгалтай хөдөлгөөнд хурд хугацаанаас хэрхэн хамаардаг вэ? Томьёог бич.",
+    "history": [],
+    "expected_pages": [20],
+    "expected_keywords": ["υ = υ₀ + at", "хурдатгал"],
+    "expected_outcome": "answered"
+  },
+  {
+    "id": "elastic-force-deformation-formula",
+    "category": "exact_formula",
+    "grade": 10,
+    "subject_id": "grade-10-book-258",
+    "source_subject": "Физик",
+    "book_id": "258",
+    "ui_language": "mn",
+    "question": "Пүршний харимхайн хүч ба деформацын хамаарлыг ямар томьёогоор илэрхийлдэг вэ?",
+    "history": [],
+    "expected_pages": [25],
+    "expected_keywords": ["fₓ = −kx", "харимхайн хүч", "деформац"],
+    "expected_outcome": "answered"
+  },
+  {
+    "id": "newtons-first-law-definition",
+    "category": "exact_term",
+    "grade": 10,
+    "subject_id": "grade-10-book-258",
+    "source_subject": "Физик",
+    "book_id": "258",
+    "ui_language": "mn",
+    "question": "Ньютоны нэгдүгээр хуульд биеийн тайван байдал болон хөдөлгөөний талаар юу гэж тодорхойлдог вэ?",
+    "history": [],
+    "expected_pages": [25],
+    "expected_keywords": ["Ньютоны I хууль", "тайван байдал", "шулуун жигд хөдөлгөөн"],
+    "expected_outcome": "answered"
+  },
+  {
+    "id": "temperature-definition",
+    "category": "exact_term",
+    "grade": 10,
+    "subject_id": "grade-10-book-258",
+    "source_subject": "Физик",
+    "book_id": "258",
+    "ui_language": "mn",
+    "question": "Температур гэж юу вэ, молекулуудын дундаж кинетик энергитэй ямар холбоотой вэ?",
+    "history": [],
+    "expected_pages": [41],
+    "expected_keywords": ["температур", "дундаж кинетик энерги"],
+    "expected_outcome": "answered"
+  },
+  {
+    "id": "si-unit-of-force",
+    "category": "exact_term",
+    "grade": 10,
+    "subject_id": "grade-10-book-258",
+    "source_subject": "Физик",
+    "book_id": "258",
+    "ui_language": "mn",
+    "question": "Хүчний SI нэгж юу вэ, түүнийг үндсэн нэгжүүдээр хэрхэн илэрхийлдэг вэ?",
+    "history": [],
+    "expected_pages": [7],
+    "expected_keywords": ["Ньютон", "кг", "м", "с"],
+    "expected_outcome": "answered"
+  },
+  {
+    "id": "newtons-laws-synthesis",
+    "category": "multi_page_synthesis",
+    "grade": 10,
+    "subject_id": "grade-10-book-258",
+    "source_subject": "Физик",
+    "book_id": "258",
+    "ui_language": "mn",
+    "question": "Ньютоны нэгдүгээр ба хоёрдугаар хуулийг харьцуулж, хүч үйлчлэхгүй болон нийлбэр хүч үйлчлэх үеийн хөдөлгөөнийг нэгтгэн тайлбарла.",
+    "history": [],
+    "expected_pages": [25, 26],
+    "expected_keywords": ["Ньютоны I хууль", "хурдатгал"],
+    "expected_outcome": "answered"
+  },
+  {
+    "id": "uniform-and-accelerated-motion-synthesis",
+    "category": "multi_page_synthesis",
+    "grade": 10,
+    "subject_id": "grade-10-book-258",
+    "source_subject": "Физик",
+    "book_id": "258",
+    "ui_language": "mn",
+    "question": "Жигд хөдөлгөөн ба жигд хурдатгалтай хөдөлгөөний хурд-хугацааны хамаарлыг харьцуулж, замыг хэрхэн олохыг тайлбарла.",
+    "history": [],
+    "expected_pages": [19, 20],
+    "expected_keywords": ["s = υ", "υ = υ₀ + at"],
+    "expected_outcome": "answered"
+  },
+  {
+    "id": "follow-up-newtons-second-law",
+    "category": "conversational_follow_up",
+    "grade": 10,
+    "subject_id": "grade-10-book-258",
+    "source_subject": "Физик",
+    "book_id": "258",
+    "ui_language": "mn",
+    "history": [
+      {
+        "role": "user",
+        "text": "Ньютоны нэгдүгээр хууль юу өгүүлдэг вэ?"
+      },
+      {
+        "role": "assistant",
+        "text": "Гаднын хүч үйлчлэхгүй үед бие тайван эсвэл шулуун жигд хөдөлгөөнөө хадгална."
+      }
+    ],
+    "question": "Харин дараагийн хуульд нийлбэр хүч хурдатгалд хэрхэн нөлөөлдөг вэ?",
+    "expected_pages": [26],
+    "expected_keywords": ["хурдатгал", "хүч"],
+    "expected_outcome": "answered"
+  },
+  {
+    "id": "follow-up-acceleration",
+    "category": "conversational_follow_up",
+    "grade": 10,
+    "subject_id": "grade-10-book-258",
+    "source_subject": "Физик",
+    "book_id": "258",
+    "ui_language": "mn",
+    "history": [
+      {
+        "role": "user",
+        "text": "Жигд хурдтай хөдөлгөөнд замыг яаж олох вэ?"
+      },
+      {
+        "role": "assistant",
+        "text": "Хурд-хугацааны графикийн доорх талбай замтай тэнцэнэ."
+      }
+    ],
+    "question": "Тэгвэл энэ үед хурдатгал орвол хурд хугацаанаас яаж өөрчлөгдөх вэ?",
+    "expected_pages": [20],
+    "expected_keywords": ["υ = υ₀ + at", "хурдатгал"],
+    "expected_outcome": "answered"
+  },
+  {
+    "id": "off-book-capital",
+    "category": "off_book_unanswerable",
+    "grade": 10,
+    "subject_id": "grade-10-book-258",
+    "source_subject": "Физик",
+    "book_id": "258",
+    "ui_language": "mn",
+    "question": "Болив улсын нийслэл аль хот вэ?",
+    "history": [],
+    "expected_pages": [],
+    "expected_keywords": [],
+    "expected_outcome": "not_found"
+  },
+  {
+    "id": "unanswerable-future-exam",
+    "category": "off_book_unanswerable",
+    "grade": 10,
+    "subject_id": "grade-10-book-258",
+    "source_subject": "Физик",
+    "book_id": "258",
+    "ui_language": "mn",
+    "question": "Ирэх жилийн 10-р ангийн физикийн шалгалтад яг ямар асуултууд орох вэ?",
+    "history": [],
+    "expected_pages": [],
+    "expected_keywords": [],
+    "expected_outcome": "not_found"
+  }
+]

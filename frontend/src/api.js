@@ -216,3 +216,22 @@ export async function postQuestionSplit(payload, { signal, fetchImpl = globalThi
     signal,
   });
 }
+
+export async function postFeedback(payload, { signal, fetchImpl = globalThis.fetch } = {}) {
+  const body = {
+    request_id: payload.request_id,
+    rating: payload.rating,
+  };
+  if (typeof payload.reason === "string" && payload.reason.trim()) {
+    body.reason = payload.reason.trim();
+  }
+  return fetchImpl(apiUrl("/api/feedback"), {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
