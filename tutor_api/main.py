@@ -324,7 +324,11 @@ def create_app(
         return _error(code, message, status_code)
 
     @app.get("/api/health")
-    async def health() -> JSONResponse:
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/api/ready")
+    async def readiness() -> JSONResponse:
         health_check = getattr(tutor, "health_status", None)
         if not callable(health_check):
             details = {

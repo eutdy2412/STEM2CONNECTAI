@@ -305,8 +305,11 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(client.get("/api/catalog").json(), CATALOG)
         health = client.get("/api/health")
         self.assertEqual(health.status_code, 200)
+        self.assertEqual(health.json(), {"status": "ok"})
+        readiness = client.get("/api/ready")
+        self.assertEqual(readiness.status_code, 200)
         self.assertEqual(
-            health.json(),
+            readiness.json(),
             {
                 "status": "ok",
                 "checks": {
@@ -320,17 +323,21 @@ class TutorApiTests(unittest.TestCase):
         empty_backend, _models, _client = self._real_backend(
             collection=FakeCollection(records=[])
         )
-        empty_health = TestClient(create_app(empty_backend)).get("/api/health")
-        self.assertEqual(empty_health.status_code, 503)
-        self.assertEqual(empty_health.json()["checks"]["chroma"]["indexed_chunks"], 0)
-        self.assertEqual(empty_health.json()["checks"]["chroma"]["status"], "error")
+        empty_client = TestClient(create_app(empty_backend))
+        self.assertEqual(empty_client.get("/api/health").status_code, 200)
+        empty_readiness = empty_client.get("/api/ready")
+        self.assertEqual(empty_readiness.status_code, 503)
+        self.assertEqual(empty_readiness.json()["checks"]["chroma"]["indexed_chunks"], 0)
+        self.assertEqual(empty_readiness.json()["checks"]["chroma"]["status"], "error")
 
         missing_key_backend, _models, _client = self._real_backend()
         missing_key_backend._api_key_loader = lambda: ""
-        key_health = TestClient(create_app(missing_key_backend)).get("/api/health")
-        self.assertEqual(key_health.status_code, 503)
+        missing_key_client = TestClient(create_app(missing_key_backend))
+        self.assertEqual(missing_key_client.get("/api/health").status_code, 200)
+        key_readiness = missing_key_client.get("/api/ready")
+        self.assertEqual(key_readiness.status_code, 503)
         self.assertEqual(
-            key_health.json()["checks"]["gemini_api_key"],
+            key_readiness.json()["checks"]["gemini_api_key"],
             {"status": "error", "configured": False},
         )
 
@@ -427,7 +434,7 @@ class TutorApiTests(unittest.TestCase):
     def test_application_bootstraps_data_only_for_the_real_backend(self):
         with patch("tutor_api.main.prepare_external_data") as prepare:
             with TestClient(create_app()) as client:
-                health = client.get("/api/health")
+                health = client.get("/api/ready")
                 self.assertIn(health.status_code, (200, 503))
                 self.assertIn(health.json()["status"], {"ok", "unhealthy"})
                 self.assertEqual(

@@ -91,7 +91,12 @@ semantic review.
 
 ## Routes
 
-- `GET /api/health` — returns `{"status":"ok"}` without contacting providers.
+- `GET /api/health` — fast liveness check returning `{"status":"ok"}` without
+  loading the textbook index or contacting providers. Use this for the Render
+  service health-check path.
+- `GET /api/ready` — checks whether the Chroma collection is available and
+  non-empty and whether the Gemini API key is configured. Returns `200` when
+  ready or `503` with individual check details otherwise.
 - `GET /api/catalog` — grades/books actually represented in chunk data, with
   stable `subject_id`/`book_id`, English and Mongolian subject names, bilingual
   starter questions, and a distinct bilingual `book_label`. Each fallback label
