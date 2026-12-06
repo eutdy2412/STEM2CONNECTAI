@@ -1997,6 +1997,10 @@ class TutorBackend:
         except asyncio.CancelledError:
             raise
         except Exception as error:
+            logger.exception(
+                "Chat response generation failed (request_id=%s)",
+                telemetry.request_id if telemetry else "untracked",
+            )
             yield error_event(error, language)
         finally:
             if model_stream is not None:
