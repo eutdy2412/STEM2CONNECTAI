@@ -1493,14 +1493,17 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(
             sum(hasattr(part, "inline_data") and part.inline_data is not None
                 for part in models.contents[-1]["parts"]),
-            4,
+            5,
         )
         self.assertIn(
             "[1] (Medle pages 42–43) Force changes motion.",
             models.contents[-1]["parts"][0]["text"],
         )
 
-        root = self._image_root(["page_042_i01"], lambda _index: b"x" * (5 * 1024 * 1024 + 1))
+        root = self._image_root(
+            ["page_042_i01"],
+            lambda _index: b"x" * (20 * 1024 * 1024 + 1),
+        )
         backend, models, _client = self._real_backend(
             collection=self._image_collection(["page_042_i01"]),
             image_root=root,
