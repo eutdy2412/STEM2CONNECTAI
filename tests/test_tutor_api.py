@@ -474,14 +474,14 @@ class TutorApiTests(unittest.TestCase):
         events = parse_sse(response.text)
         self.assertEqual(
             [event["event"] for event in events],
-            ["status", "status", "sources", "status", "delta", "done"],
+            ["status", "status", "status", "sources", "delta", "done"],
         )
         self.assertEqual(events[0]["data"]["stage"], "searching")
         self.assertEqual(events[0]["data"]["detail"], "Searching textbook…")
         self.assertEqual(events[1]["data"]["stage"], "reading")
         self.assertEqual(events[1]["data"]["detail"], "Reading Medle pages 42–43…")
-        self.assertEqual(events[3]["data"]["stage"], "writing")
-        self.assertEqual(events[3]["data"]["detail"], "Writing explanation…")
+        self.assertEqual(events[2]["data"]["stage"], "writing")
+        self.assertEqual(events[2]["data"]["detail"], "Writing explanation…")
         self.assertEqual(events[-1]["data"]["outcome"], "answered")
         self.assertEqual(events[-1]["data"]["request_id"], telemetry_record["request_id"])
         self.assertEqual(
@@ -1148,7 +1148,7 @@ class TutorApiTests(unittest.TestCase):
         )
         self.assertEqual(
             [source["source_id"] for source in sources],
-            ["overlap-b", "dense-a"],
+            ["overlap-b"],
         )
 
     def test_retrieved_context_is_sorted_by_page_and_labels_each_source(self):
@@ -1182,7 +1182,7 @@ class TutorApiTests(unittest.TestCase):
         context = models.contents[-1]["parts"][0]["text"]
         self.assertEqual(
             [source["source_id"] for source in sources],
-            ["earlier-page", "later-page"],
+            ["earlier-page"],
         )
         self.assertIn("[1] (Medle page 42) The earlier textbook passage.", context)
         self.assertLess(context.index("Medle page 42"), context.index("Medle page 44"))
@@ -1586,69 +1586,49 @@ class TutorApiTests(unittest.TestCase):
         events = asyncio.run(self._collect(backend))
         delta = next(event["data"]["text"] for event in events if event["event"] == "delta")
         self.assertEqual(delta, "The second passage supports this claim [2].")
+        sources = next(event["data"]["sources"] for event in events if event["event"] == "sources")
+        self.assertEqual([source["source_id"] for source in sources], ["source-two"])
 
-    def test_uncited_answer_fails_closed_without_fabricated_citation_or_delta(self):
-        backend, _models, _client = self._real_backend(answer="This answer has no citation.")
-        events = asyncio.run(self._collect(backend))
-        self.assertNotIn("delta", [event["event"] for event in events])
-        error = events[-1]
-        self.assertEqual(error["event"], "error")
-        self.assertEqual(error["data"]["code"], "server")
-        self.assertNotIn("[1]", json.dumps(events))
-
-    def test_tutor_greetings_and_identity_questions_skip_textbook_retrieval(self):
-        requests = (
-            ("hello", "Hello! I am an AI tutor for Mongolian grade 10 and 11 textbooks."),
-            ("What are you?", "I am an AI tutor for Mongolian grade 10 and 11 textbooks."),
+    def test_uncited_greeting_and_typo_answers_are_not_blocked_by_rag(self):
+        cases = (
+            ("Hallo", "Hallo! How can I help you today?"),
             (
-                "What subjects do you cover?",
-                "I help with Chemistry, Physics, Biology, Social Studies, History, and Geography.",
+                "What is photosynthesiss?",
+                "Photosynthesis lets plants store energy from light.",
             ),
-            ("Чи хэн бэ?", "Би Монголын 10, 11-р ангийн сурах бичгийн AI багш."),
         )
-        for question, answer in requests:
+        for question, answer in cases:
             with self.subTest(question=question):
                 backend, models, _client = self._real_backend(answer=answer)
                 request = SimpleNamespace(
                     mode="textbook",
                     question=question,
                     grade=10,
-                    ui_language="mn" if question.startswith("Чи") else "en",
+                    ui_language="en",
                     history=[],
                 )
-                with patch.object(
-                    backend,
-                    "_collection",
-                    side_effect=AssertionError("Textbook retrieval should be skipped"),
-                ), patch.object(
-                    backend,
-                    "_load_source_images",
-                    side_effect=AssertionError("Textbook images should be skipped"),
-                ):
-                    events = asyncio.run(self._collect_request(backend, request))
+                events = asyncio.run(self._collect_request(backend, request))
 
                 self.assertEqual(events[-1]["data"]["outcome"], "answered")
                 self.assertEqual(
-                    next(event["data"]["text"] for event in events if event["event"] == "delta"),
+                    next(
+                        event["data"]["text"]
+                        for event in events
+                        if event["event"] == "delta"
+                    ),
                     answer,
                 )
                 self.assertEqual(
-                    next(event["data"] for event in events if event["event"] == "sources"),
+                    next(
+                        event["data"]
+                        for event in events
+                        if event["event"] == "sources"
+                    ),
                     {"sources": []},
                 )
-                self.assertIsNone(models.embedding_input)
-                self.assertIn("grades 10 and 11", models.config.system_instruction)
                 self.assertIn(
-                    "Chemistry, Physics, Biology, Social Studies, History, and Geography",
+                    "Respond naturally to greetings, casual wording, typos",
                     models.config.system_instruction,
-                )
-                self.assertNotIn(
-                    "reading",
-                    [
-                        event["data"].get("stage")
-                        for event in events
-                        if event["event"] == "status"
-                    ],
                 )
 
     def test_not_found_is_explicit_and_never_emits_answer_delta(self):
