@@ -1596,6 +1596,61 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(error["data"]["code"], "server")
         self.assertNotIn("[1]", json.dumps(events))
 
+    def test_tutor_greetings_and_identity_questions_skip_textbook_retrieval(self):
+        requests = (
+            ("hello", "Hello! I am an AI tutor for Mongolian grade 10 and 11 textbooks."),
+            ("What are you?", "I am an AI tutor for Mongolian grade 10 and 11 textbooks."),
+            (
+                "What subjects do you cover?",
+                "I help with Chemistry, Physics, Biology, Social Studies, History, and Geography.",
+            ),
+            ("Чи хэн бэ?", "Би Монголын 10, 11-р ангийн сурах бичгийн AI багш."),
+        )
+        for question, answer in requests:
+            with self.subTest(question=question):
+                backend, models, _client = self._real_backend(answer=answer)
+                request = SimpleNamespace(
+                    mode="textbook",
+                    question=question,
+                    grade=10,
+                    ui_language="mn" if question.startswith("Чи") else "en",
+                    history=[],
+                )
+                with patch.object(
+                    backend,
+                    "_collection",
+                    side_effect=AssertionError("Textbook retrieval should be skipped"),
+                ), patch.object(
+                    backend,
+                    "_load_source_images",
+                    side_effect=AssertionError("Textbook images should be skipped"),
+                ):
+                    events = asyncio.run(self._collect_request(backend, request))
+
+                self.assertEqual(events[-1]["data"]["outcome"], "answered")
+                self.assertEqual(
+                    next(event["data"]["text"] for event in events if event["event"] == "delta"),
+                    answer,
+                )
+                self.assertEqual(
+                    next(event["data"] for event in events if event["event"] == "sources"),
+                    {"sources": []},
+                )
+                self.assertIsNone(models.embedding_input)
+                self.assertIn("grades 10 and 11", models.config.system_instruction)
+                self.assertIn(
+                    "Chemistry, Physics, Biology, Social Studies, History, and Geography",
+                    models.config.system_instruction,
+                )
+                self.assertNotIn(
+                    "reading",
+                    [
+                        event["data"].get("stage")
+                        for event in events
+                        if event["event"] == "status"
+                    ],
+                )
+
     def test_not_found_is_explicit_and_never_emits_answer_delta(self):
         backend, _models, _client = self._real_backend(answer="NOT_FOUND")
         events = asyncio.run(self._collect(backend))
