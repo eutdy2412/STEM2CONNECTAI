@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 <p align="center">
-  <a href="https://stem2connectai-1.onrender.com/">Live Demo</a> ·
+  <a href="https://stem2connectai.vercel.app/">Live Demo</a> ·
   Demo video: recorded, link not published ·
   Devpost: not published ·
   Slides: not published

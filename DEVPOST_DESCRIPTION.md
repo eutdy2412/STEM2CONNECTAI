@@ -82,7 +82,7 @@ confirmed before redistributing content or hosting the project.
 - Broader live answer quality and student learning outcomes have not been
   validated.
 - The public frontend is available at
-  [stem2connectai-1.onrender.com](https://stem2connectai-1.onrender.com/);
+  [stem2connectai.vercel.app](https://stem2connectai.vercel.app/);
   a demo recording exists, but its public link is not published yet.
 
 ## Source code
@@ -92,5 +92,5 @@ confirmed before redistributing content or hosting the project.
 ## Demo
 
 The live frontend is available at
-https://stem2connectai-1.onrender.com/. A demo recording exists, but its public
+https://stem2connectai.vercel.app/. A demo recording exists, but its public
 link is not published yet.
